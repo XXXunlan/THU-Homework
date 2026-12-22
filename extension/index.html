@@ -23,11 +23,6 @@
     <button id="sync" disabled>确认同步</button>
     <label><input type="checkbox" id="auto" disabled> 每次刷新后自动同步（含每天 08:00）</label>
   </aside>
-  <div id="items"></div>
-  <details id="excluded-section" class="panel" hidden>
-    <summary id="excluded-summary">已排除的作业</summary>
-    <div id="excluded-items"></div>
-  </details>
   <div id="rules-section" class="panel">
     <div class="panel-head">
       <div>
@@ -44,6 +39,11 @@
     <p id="rules-status" role="status" hidden></p>
     <div id="rules-list"></div>
   </div>
+  <div id="items"></div>
+  <details id="excluded-section" class="panel" hidden>
+    <summary id="excluded-summary">已排除的作业</summary>
+    <div id="excluded-items"></div>
+  </details>
   <footer>每天北京时间 08:00 自动查询，错过后当日启动 Edge 时补查。此处只显示平台记录，程设作业请另核对 OJ。</footer>
 </main>
 

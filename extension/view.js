@@ -172,7 +172,7 @@ function renderRules() {
   const box = $('rules-list');
   box.replaceChildren();
   if (!currentRules.length) {
-    add(box, 'p', '暂无排除规则。可点击「添加规则」，或在上方作业清单使用快捷忽略。', 'empty-note');
+    add(box, 'p', '暂无排除规则。可点击「添加规则」，或在下方作业清单使用快捷忽略。', 'empty-note');
     return;
   }
   for (const rule of currentRules) {

@@ -226,7 +226,10 @@ test('排除规则管理、快捷忽略同系列/单项/整课、折叠展示、
   await sw.evaluate(() => { globalThis.fixturesReady = true; });
   await ui.waitForFunction(() => document.querySelectorAll('#items article').length === 6, null, { timeout: 10000 });
 
-  // 1. 默认迁移规则生效：7 项原始作业中排除 1 项查卷报名，显示 6 项，角标为 6，排除区默认折叠
+  // 1. 默认迁移规则生效：7 项原始作业中排除 1 项查卷报名，显示 6 项，角标为 6，排除区默认折叠，排除规则面板位于作业列表之前
+  assert.ok(await ui.evaluate(() =>
+    !!(document.querySelector('#rules-section').compareDocumentPosition(document.querySelector('#items')) & Node.DOCUMENT_POSITION_FOLLOWING)
+  ));
   assert.equal(await ui.locator('#items a').count(), 6);
   assert.equal(await ui.locator('#excluded-section').isVisible(), true);
   assert.equal(await ui.locator('#excluded-section').evaluate(el => el.open), false);
