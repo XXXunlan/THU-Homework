@@ -125,7 +125,8 @@ $plan.rows | Format-Table action,name,deadline
 运行 `.\native\install.ps1` 时，若本机已安装 [TodoFly](https://github.com/XXXunlan/TodoFly) 1.4.0+（存在 `%LOCALAPPDATA%\Programs\TodoFly\sdk\TodoFly.Plugins.dll`）和 .NET 10 SDK，脚本会自动编译 `plugin/` 目录下的「清华作业适配」插件并部署到 `%LOCALAPPDATA%\TodoFly\plugins\thu-homework\`。
 
 - **本机链接索引**：在本机程序模式下，刷新或同步完成后，本机程序会将校验通过的课程标识、提交页标识（网络学堂 `xszyid` / 雨课堂 `leaf_id`）及 Todoist 任务映射用当前 Windows 用户的 DPAPI 加密写入 `%LOCALAPPDATA%\THU-Homework\links.dat`（未开启自动同步时也会静默更新索引，不访问 Todoist）。
-- **界面效果**：在 TodoFly 中，识别出的清华作业默认隐藏 P3 标识，并在任务行右侧显示「去提交」、在详情页显示直达网络学堂或荷塘雨课堂提交页的按钮（缺少提交页标识时自动回退到课程作业页）。普通手动任务不受影响，可在 TodoFly「设置 › 插件」中随时开关或卸载。
+- **界面效果**：在 TodoFly 中，识别出的清华作业默认隐藏 P3 标识，并在任务行右侧显示「去提交」（网络学堂为淡清华紫，雨课堂为蓝色）、在详情页显示直达提交页的按钮（缺少提交页标识时自动回退到课程作业页）。普通手动任务不受影响，可在 TodoFly「设置 › 插件」中随时开关或卸载。
+- **联动刷新**：Edge 运行时，扩展会通过 Native Messaging 建立仅限当前 Windows 用户访问的本机命名管道桥接（不监听网络端口、不弹窗口）。在 TodoFly 点击刷新按钮或按 `F5` 时，会自动先静默唤起本扩展抓取并更新索引/同步 Todoist，随后再拉取最新任务列表；Edge 未运行或关闭插件时自动跳过，不影响正常 Todoist 同步。
 
 ## 数据口径与隐私说明
 
@@ -168,7 +169,7 @@ npm test
 - 扩展内直连 Todoist API v1 的 Token 校验、私人项目分页过滤与新建、80 天分段完成记录、去重、指纹、写入回读、清理与错误脱敏单元测试；
 - 北京时间 08:00 调度、当日补查与多入口统一过滤测试；
 - Playwright Core 启动隔离无头 Edge 的端到端扩展流程测试（含模拟站点、延迟登录跳转、规则管理与快捷忽略、直连 Todoist API 完整配置与同步清理流程）；
-- Windows 本机程序离线模拟 Todoist API v1 的分页、去重、截止比对、预览指纹、写入回读、冲突跳过、任务清理与 `links.dat` 联动测试。
+- Windows 本机程序离线模拟 Todoist API v1 的分页、去重、截止比对、预览指纹、写入回读、冲突跳过、任务清理、`links.dat` 联动及 Native Messaging 命名管道刷新桥接测试。
 
 ## 常见问题与卸载
 
