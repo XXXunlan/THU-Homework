@@ -352,3 +352,230 @@ test('排除规则管理、快捷忽略同系列/单项/整课、折叠展示、
   assert.match(await ui.locator('#excluded-summary').textContent(), /2 项/);
   assert.equal(await ui.locator('img').count(), 0);
 });
+
+test('直连 Todoist API 模式：验证 Token、私人项目新建与选择、预览/同步/自动同步/清理及断开清除', { timeout: 45000 }, async t => {
+  const extension = await fs.mkdtemp(path.join(os.tmpdir(), 'thu-hw-direct-test-'));
+  await fs.cp('extension', extension, { recursive: true });
+  const worker = path.join(extension, 'worker.js');
+  await fs.writeFile(worker, (await fs.readFile(worker, 'utf8'))
+    .replace('async function execute() {', 'async function execute() { while (!globalThis.fixturesReady) await sleep(100);')
+    .replace('url:sites[site]});', 'url:"about:blank"}); await sleep(300); await chrome.tabs.update(tab.id,{url:sites[site]});'));
+
+  const ctx = await chromium.launchPersistentContext('', {
+    channel: 'msedge',
+    headless: true,
+    args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension]
+  });
+  t.after(async () => { await ctx.close(); await fs.rm(extension, { recursive: true, force: true }); });
+
+  const sw = ctx.serviceWorkers()[0] ?? await ctx.waitForEvent('serviceworker');
+  const root = sw.url().replace(/worker.js$/, '');
+
+  const VALID_TOKEN = 'direct_api_token_abcdef1234';
+  const todoistState = {
+    projects: [
+      { id: 'inbx', name: 'Inbox', is_shared: false, is_archived: false, is_deleted: false, inbox_project: true, created_at: '2026-01-01T00:00:00Z' },
+      { id: 'sh1', name: '团队共享', is_shared: true, is_archived: false, is_deleted: false, created_at: '2026-01-01T00:00:00Z' },
+      { id: 'pr1', name: '私人备忘', is_shared: false, is_archived: false, is_deleted: false, created_at: '2026-01-01T00:00:00Z' }
+    ],
+    open: [],
+    closed: [],
+    posts: 0,
+    deletes: 0,
+    projSeq: 0
+  };
+
+  await ctx.route('**/*', async route => {
+    const req = route.request();
+    const { origin, pathname: p, searchParams: q } = new URL(req.url());
+    const json = (data, status = 200) => route.fulfill({ status, json: data });
+    const html = body => route.fulfill({ contentType: 'text/html', body });
+    if (req.url().startsWith(root)) return route.continue();
+
+    if (origin === learn) {
+      if (p === '/') return html('<script>location.replace("' + home + '")</script>');
+      if (p === home) return html('<input name="_csrf" value="fix"><a href="' + home + 'allcourse">课程</a>');
+      if (q.get('_csrf') !== 'fix') return route.abort();
+      if (p.endsWith('/getCurrentAndNextSemester')) return json({ result: { id: '2026-2027-1' } });
+      if (p.endsWith('/loadCourseBySemesterId/2026-2027-1/zh')) {
+        return json({ resultList: [{ wlkcid: 'c1', kcm: '线性代数', wjzys: 2 }] });
+      }
+      if (p === hw && req.method() === 'POST') {
+        return json({
+          object: {
+            iTotalRecords: 2,
+            aaData: [
+              { zyid: 'w1', bt: '第一次作业', jzsj: '2027-01-15 23:59' },
+              { zyid: 'w2', bt: '通知确认', jzsj: '2027-01-16 23:59' }
+            ]
+          }
+        });
+      }
+    }
+
+    if (origin === rain) {
+      if (p === '/v2/web/index') return html('<h1>我听的课</h1>');
+      if (p.endsWith('/courses/list')) {
+        return json({ errcode: 0, data: { list: [{ name: '英语', classroom_id: 9, university_id: 2, sku_id: 5 }] } });
+      }
+      if (p.endsWith('/classrooms/9')) return json({ errcode: 0, data: { user_role: 5, sku_id: 5 } });
+      if (p.endsWith('/classroom/9/5/todo_list/')) return json({ success: true, data: { total: 0, result: [] } });
+    }
+
+    if (origin === 'https://api.todoist.com' && p.startsWith('/api/v1/')) {
+      const auth = req.headers()['authorization'];
+      if (auth !== 'Bearer ' + VALID_TOKEN) return json({ error: 'unauthorized' }, 401);
+      const apiPath = p.slice('/api/v1/'.length);
+      const method = req.method();
+
+      if (apiPath === 'projects' && method === 'GET') {
+        return json({ results: todoistState.projects, next_cursor: null });
+      }
+      if (apiPath === 'projects' && method === 'POST') {
+        const body = req.postDataJSON();
+        const created = {
+          id: 'myproj' + (++todoistState.projSeq),
+          name: body.name,
+          is_shared: false,
+          is_archived: false,
+          is_deleted: false,
+          created_at: '2026-10-01T00:00:00Z'
+        };
+        todoistState.projects.push(created);
+        return json(created);
+      }
+      if (apiPath.startsWith('projects/') && method === 'GET') {
+        const pid = apiPath.slice('projects/'.length);
+        const found = todoistState.projects.find(x => x.id === pid);
+        return found ? json(found) : json({}, 404);
+      }
+      if (apiPath === 'tasks' && method === 'GET') {
+        const pid = q.get('project_id');
+        return json({ results: todoistState.open.filter(x => x.project_id === pid), next_cursor: null });
+      }
+      if (apiPath === 'tasks/completed/by_completion_date' && method === 'GET') {
+        const pid = q.get('project_id');
+        return json({ items: todoistState.closed.filter(x => x.project_id === pid), next_cursor: null });
+      }
+      if (apiPath === 'tasks' && method === 'POST') {
+        todoistState.posts++;
+        const body = req.postDataJSON();
+        const task = {
+          id: 'tk' + todoistState.posts,
+          project_id: body.project_id,
+          content: body.content,
+          description: body.description ?? '',
+          priority: body.priority ?? 1,
+          due: body.due_datetime ? { datetime: body.due_datetime } : (body.due_date ? { date: body.due_date } : null)
+        };
+        todoistState.open.push(task);
+        return json(task);
+      }
+      if (apiPath.startsWith('tasks/')) {
+        const tid = apiPath.slice('tasks/'.length);
+        const idx = todoistState.open.findIndex(x => x.id === tid);
+        if (method === 'GET') return idx >= 0 ? json(todoistState.open[idx]) : json({}, 404);
+        if (method === 'DELETE') {
+          todoistState.deletes++;
+          if (idx < 0) return json({}, 404);
+          todoistState.open.splice(idx, 1);
+          return route.fulfill({ status: 204, body: '' });
+        }
+      }
+    }
+
+    return route.abort();
+  });
+
+  // Track whether native messaging is ever called in direct mode.
+  await sw.evaluate(() => {
+    globalThis.nativeCalls = [];
+    chrome.runtime.sendNativeMessage = async (_host, req) => {
+      globalThis.nativeCalls.push(req);
+      return { mode: req.mode, create: 0, update: 0, verified: 0, completed: 0, same: 0, review: 0, skipped: [], rows: [] };
+    };
+  });
+
+  const ui = await ctx.newPage();
+  await ui.goto(root + 'index.html');
+  await sw.evaluate(() => { globalThis.fixturesReady = true; });
+  await ui.waitForFunction(() => document.querySelectorAll('#items article').length === 2, null, { timeout: 10000 });
+
+  // 默认仍为本机程序模式
+  assert.equal(await ui.locator('#todoist-mode-badge').textContent(), '本机程序 / TodoFly');
+
+  // 1. 打开连接方式弹窗，切换到直连模式，先测无效 Token 报错且不泄露明文
+  await ui.locator('#todoist-connect').click();
+  await ui.waitForFunction(() => document.querySelector('#todoist-dialog').open);
+  await ui.locator('input[name="todoist-transport"][value="direct"]').check();
+  await ui.locator('#todoist-token').fill('invalid_secret_token_0000');
+  await ui.locator('#todoist-verify').click();
+  await ui.waitForFunction(() => document.querySelector('#todoist-dialog-status').textContent.includes('Token 无效'), null, { timeout: 5000 });
+  assert.ok(!(await ui.locator('#todoist-dialog-status').textContent()).includes('invalid_secret_token_0000'));
+
+  // 2. 输入有效 Token 验证加载项目（仅列出私人非收件箱项目），并新建私人项目「期末作业清单」
+  await ui.locator('#todoist-token').fill(VALID_TOKEN);
+  await ui.locator('#todoist-verify').click();
+  await ui.waitForFunction(() => document.querySelector('#todoist-project').options.length === 1, null, { timeout: 5000 });
+  assert.equal(await ui.locator('#todoist-project option').first().textContent(), '私人备忘');
+
+  await ui.locator('#todoist-new-project').fill('期末作业清单');
+  await ui.locator('#todoist-create-project').click();
+  await ui.waitForFunction(() => document.querySelector('#todoist-dialog-status').textContent.includes('已新建并选中'), null, { timeout: 5000 });
+  await ui.locator('#todoist-save').click();
+  await ui.waitForFunction(() => !document.querySelector('#todoist-dialog').open, null, { timeout: 5000 });
+
+  // 3. 确认主界面展示新项目且 DOM 中不泄露明文 Token
+  assert.equal(await ui.locator('#todoist-heading').textContent(), 'Todoist · 期末作业清单');
+  assert.equal(await ui.locator('#todoist-mode-badge').textContent(), 'API 直连 · 已连接');
+  const domText = await ui.evaluate(() => document.documentElement.innerHTML);
+  assert.ok(!domText.includes(VALID_TOKEN), 'DOM must not expose raw API token');
+
+  // 4. 预览与确认同步（直连 Todoist API，不触发 native messaging）
+  const nativeBefore = await sw.evaluate(() => globalThis.nativeCalls.length);
+  await ui.locator('#preview').click();
+  await ui.waitForFunction(() => document.querySelector('#outcome').textContent.includes('预览 · 新增 2'), null, { timeout: 5000 });
+  await ui.locator('#sync').click();
+  await ui.waitForFunction(() => document.querySelector('#outcome').textContent.includes('已核验 2 项写入'), null, { timeout: 5000 });
+  assert.equal(todoistState.posts, 2);
+  assert.equal(todoistState.open.length, 2);
+  assert.equal(await sw.evaluate(() => globalThis.nativeCalls.length), nativeBefore);
+
+  // 5. 开启自动同步并刷新，验证直连自动同步幂等且不触发 native messaging
+  await ui.locator('#auto').check();
+  await ui.locator('#refresh').click();
+  await ui.waitForFunction(async () => {
+    const { todo } = await chrome.storage.local.get('todo');
+    return todo?.mode === 'auto' && !todo?.busy && todo?.same === 2;
+  }, null, { timeout: 10000 });
+  assert.equal(todoistState.posts, 2);
+  assert.equal(await sw.evaluate(() => globalThis.nativeCalls.length), nativeBefore);
+
+  // 6. 添加排除规则并勾选清理 Todoist 已同步任务 -> 直连 DELETE 回读删除
+  await ui.locator('#items article', { hasText: '通知确认' }).locator('button[data-quick="single"]').click();
+  await ui.waitForFunction(() => document.querySelector('#rule-dialog').open);
+  assert.match(await ui.locator('#rule-cleanup-hint').textContent(), /期末作业清单/);
+  await ui.locator('#rule-cleanup').check();
+  await ui.locator('#rule-submit').click();
+  await ui.waitForFunction(() => !document.querySelector('#rule-dialog').open, null, { timeout: 5000 });
+  await ui.waitForFunction(() => document.querySelector('#rules-status').textContent.includes('已清理 1 条未完成任务'), null, { timeout: 5000 });
+  assert.equal(todoistState.deletes, 1);
+  assert.equal(todoistState.open.length, 1);
+  assert.equal(todoistState.open[0].content, '线性代数｜第一次作业');
+
+  // 7. 断开并清除 Token -> 确认 storage 清除、auto 关闭、界面回退未连接；再切回本机程序模式
+  await ui.locator('#todoist-connect').click();
+  await ui.waitForFunction(() => document.querySelector('#todoist-dialog').open);
+  await ui.waitForFunction(() => !document.querySelector('#todoist-saved-box').hidden, null, { timeout: 5000 });
+  assert.match(await ui.locator('#todoist-saved-label').textContent(), /••••1234/);
+  await ui.locator('#todoist-disconnect').click();
+  await ui.waitForFunction(() => document.querySelector('#todoist-saved-box').hidden, null, { timeout: 5000 });
+  const afterDisconnect = await ui.evaluate(() => chrome.storage.local.get(['todoistDirectToken', 'dailySync']));
+  assert.equal(afterDisconnect.todoistDirectToken, undefined);
+  assert.equal(afterDisconnect.dailySync, false);
+
+  await ui.locator('input[name="todoist-transport"][value="native"]').check();
+  await ui.locator('#todoist-save').click();
+  await ui.waitForFunction(() => !document.querySelector('#todoist-dialog').open, null, { timeout: 5000 });
+  assert.equal(await ui.locator('#todoist-mode-badge').textContent(), '本机程序 / TodoFly');
+});
