@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>清华作业清单</title>
+<link rel="stylesheet" href="style.css">
+<main>
+  <header><div><small>THU / 课程作业</small><h1>未完成作业</h1></div>
+  <div class="toolbar"><button id="save" disabled>导出 JSON</button> <button id="refresh">立即刷新</button></div></header>
+  <p id="time" role="status">正在读取本机结果…</p>
+  <section id="sources"></section>
+  <aside>
+    <strong>Todoist · 课程作业</strong>
+    <p id="outcome" role="status">可先预览本轮清单。已完成的任务会保留。</p>
+    <details id="plan" hidden><summary>逐项核对</summary><div id="rows"></div></details>
+    <button id="preview" disabled>预览同步</button>
+    <button id="sync" disabled>确认同步</button>
+    <label><input type="checkbox" id="auto" disabled> 每次刷新后自动同步（含每天 08:00）</label>
+  </aside>
+  <div id="items"></div>
+  <details id="excluded-section" class="panel" hidden>
+    <summary id="excluded-summary">已排除的作业</summary>
+    <div id="excluded-items"></div>
+  </details>
+  <div id="rules-section" class="panel">
+    <div class="panel-head">
+      <div>
+        <strong>排除规则</strong>
+        <small id="rules-count"></small>
+      </div>
+      <div class="toolbar">
+        <button id="add-rule" type="button">添加规则</button>
+        <button id="import-rules" type="button">导入规则</button>
+        <button id="export-rules" type="button">导出规则</button>
+        <input id="import-rules-file" type="file" accept="application/json,.json" hidden>
+      </div>
+    </div>
+    <p id="rules-status" role="status" hidden></p>
+    <div id="rules-list"></div>
+  </div>
+  <footer>每天北京时间 08:00 自动查询，错过后当日启动 Edge 时补查。此处只显示平台记录，程设作业请另核对 OJ。</footer>
+</main>
+
+<dialog id="rule-dialog">
+  <form id="rule-form" method="dialog">
+    <h2 id="rule-dialog-title">添加排除规则</h2>
+    <div id="rule-candidates" hidden>
+      <p id="rule-hint" class="muted"></p>
+      <div id="rule-candidate-chips" class="chips"></div>
+    </div>
+    <div class="field-grid">
+      <label class="field">
+        <span>来源平台</span>
+        <select id="rule-platform">
+          <option value="all">全部平台</option>
+          <option value="learn">网络学堂</option>
+          <option value="rain">荷塘雨课堂</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>课程名称（留空不限课程）</span>
+        <div class="inline-field">
+          <input id="rule-course" type="text" list="course-options" placeholder="例如：经济学原理(1)">
+          <select id="rule-course-match" aria-label="课程匹配方式">
+            <option value="exact">精确</option>
+            <option value="prefix">前缀</option>
+            <option value="contains">包含</option>
+            <option value="regex">正则</option>
+          </select>
+        </div>
+        <datalist id="course-options"></datalist>
+      </label>
+      <label class="field">
+        <span>匹配方式</span>
+        <select id="rule-match-type">
+          <option value="exact">完全匹配</option>
+          <option value="prefix">前缀匹配</option>
+          <option value="contains">包含匹配</option>
+          <option value="regex">正则表达式</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>匹配内容（匹配作业标题，留空表示整门课程）</span>
+        <input id="rule-pattern" type="text" placeholder="例如：^期中考试查卷(报名)?$">
+      </label>
+    </div>
+    <label class="check-row">
+      <input type="checkbox" id="rule-enabled" checked> 启用此规则
+    </label>
+    <div id="rule-cleanup-wrap" class="cleanup-box">
+      <label class="check-row">
+        <input type="checkbox" id="rule-cleanup"> 同时清理 Todoist 中已同步的未完成任务
+      </label>
+      <small id="rule-cleanup-hint">仅删除「课程作业」中同步标识匹配且未完成的任务，保留已完成任务与含 OJ 标识的任务。</small>
+    </div>
+    <p id="rule-error" class="warn" role="alert" hidden></p>
+    <div id="rule-preview" class="preview-box">
+      <strong id="rule-preview-title">当前清单匹配预览</strong>
+      <div id="rule-preview-list"></div>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" id="rule-cancel">取消</button>
+      <button type="submit" id="rule-submit" class="primary">确认添加</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="import-dialog">
+  <div class="import-box">
+    <h2>导入排除规则</h2>
+    <p id="import-summary"></p>
+    <div id="import-preview" class="preview-box"></div>
+    <div class="dialog-actions">
+      <button type="button" id="import-cancel">取消</button>
+      <button type="button" id="import-merge" class="primary">合并导入</button>
+      <button type="button" id="import-replace" class="danger">覆盖现有规则</button>
+    </div>
+  </div>
+</dialog>
+
+<script src="rules.js"></script>
+<script src="view.js"></script>
+</html>

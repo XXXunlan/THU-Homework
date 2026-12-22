@@ -1,0 +1,9 @@
+{
+  "id": "thu-homework",
+  "name": "清华作业适配",
+  "version": "1.0.0",
+  "description": "识别网络学堂与荷塘雨课堂同步的作业，提供一键跳转提交按钮并隐藏默认 P3 标识。",
+  "author": "THU-Homework",
+  "entry": "TodoFly.Plugin.ThuHomework.dll",
+  "type": "TodoFly.Plugin.ThuHomework.ThuHomeworkPlugin"
+}

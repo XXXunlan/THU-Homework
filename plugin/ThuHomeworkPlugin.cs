@@ -1,0 +1,270 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using TodoFly.Plugins;
+
+namespace TodoFly.Plugin.ThuHomework;
+
+public sealed partial class ThuHomeworkPlugin : ITodoFlyPlugin
+{
+    const string MarkerPrefix = "同步标识：";
+    const int TodoistP3 = 2;
+
+    static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    [GeneratedRegex(@"^[\w-]+$")]
+    private static partial Regex SafeIdRegex();
+
+    sealed class LinkEntry
+    {
+        public string? Site { get; set; }
+        public string? CourseId { get; set; }
+        public string? SourceId { get; set; }
+        public string? SubmitId { get; set; }
+        public long UpdatedAt { get; set; }
+    }
+
+    sealed class LinkStore
+    {
+        public int Version { get; set; }
+        public long UpdatedAt { get; set; }
+        public Dictionary<string, LinkEntry>? ByKey { get; set; }
+        public Dictionary<string, string>? ByTaskId { get; set; }
+    }
+
+    IPluginHost? host;
+    string indexPath = "";
+    DateTime cachedStamp;
+    long cachedLength = -1;
+    bool hasIndexFile;
+    Dictionary<string, LinkEntry> byKey = new(StringComparer.Ordinal);
+    Dictionary<string, string> byTaskId = new(StringComparer.Ordinal);
+
+    public string? StatusText
+    {
+        get
+        {
+            RefreshIfChanged();
+            if (!hasIndexFile || byKey.Count == 0)
+                return "仅按同步标识识别，刷新清华作业清单后可直达提交页";
+            int direct = byKey.Values.Count(e => IsSafeId(e.CourseId) && IsSafeId(e.SubmitId));
+            return direct > 0
+                ? $"已索引 {byKey.Count} 项作业（{direct} 项直达提交页）"
+                : $"已索引 {byKey.Count} 项作业链接";
+        }
+    }
+
+    public void Initialize(IPluginHost pluginHost)
+    {
+        host = pluginHost;
+        indexPath = Path.Combine(pluginHost.LocalAppDataDirectory, "THU-Homework", "links.dat");
+        cachedStamp = default;
+        cachedLength = -1;
+        RefreshIfChanged(force: true);
+    }
+
+    public void Reload() => RefreshIfChanged(force: true);
+
+    public TaskDecoration? Decorate(TodoFlyTask task)
+    {
+        RefreshIfChanged();
+
+        var parsed = ParseSyncMarker(task.Details);
+        LinkEntry? entry = null;
+
+        if (parsed != null && byKey.TryGetValue(parsed.Value.Key, out var keyEntry))
+        {
+            entry = keyEntry;
+        }
+        else if (!string.IsNullOrEmpty(task.Id) &&
+                 byTaskId.TryGetValue(task.Id, out var mappedKey) &&
+                 byKey.TryGetValue(mappedKey, out var taskEntry))
+        {
+            entry = taskEntry;
+            parsed ??= ParseKey(mappedKey);
+        }
+
+        if (parsed == null && entry == null) return null;
+
+        string? site = NormalizeSite(entry?.Site) ?? parsed?.Site;
+        if (site == null) return null;
+
+        string? courseId = SafeIdOrNull(entry?.CourseId) ?? SafeIdOrNull(parsed?.CourseId);
+        string? submitId = SafeIdOrNull(entry?.SubmitId);
+
+        string url;
+        bool direct;
+        string platformName;
+        string rowTooltip;
+        string detailSubtitle;
+
+        if (site == "learn")
+        {
+            platformName = "网络学堂";
+            if (courseId != null && submitId != null)
+            {
+                url = $"https://learn.tsinghua.edu.cn/f/wlxt/kczy/zy/student/tijiao?wlkcid={Uri.EscapeDataString(courseId)}&xszyid={Uri.EscapeDataString(submitId)}";
+                direct = true;
+                rowTooltip = "直达网络学堂作业提交页";
+                detailSubtitle = "直达提交页";
+            }
+            else if (courseId != null)
+            {
+                url = $"https://learn.tsinghua.edu.cn/f/wlxt/kczy/zy/student/beforePageList?wlkcid={Uri.EscapeDataString(courseId)}";
+                direct = false;
+                rowTooltip = "打开网络学堂课程作业列表";
+                detailSubtitle = "课程作业列表";
+            }
+            else
+            {
+                url = "https://learn.tsinghua.edu.cn/f/wlxt/index/course/student/";
+                direct = false;
+                rowTooltip = "打开网络学堂（在 Edge 刷新清华作业清单后可直达提交页）";
+                detailSubtitle = "网络学堂首页";
+            }
+        }
+        else
+        {
+            platformName = "荷塘雨课堂";
+            if (courseId != null && submitId != null)
+            {
+                url = $"https://pro.yuketang.cn/ai-workspace/lms-graph/{Uri.EscapeDataString(courseId)}/exercise/{Uri.EscapeDataString(submitId)}?is_chapter=1";
+                direct = true;
+                rowTooltip = "直达荷塘雨课堂作业页";
+                detailSubtitle = "直达作业页";
+            }
+            else if (courseId != null)
+            {
+                url = $"https://pro.yuketang.cn/v2/web/studentLog/{Uri.EscapeDataString(courseId)}";
+                direct = false;
+                rowTooltip = "打开荷塘雨课堂课程作业页";
+                detailSubtitle = "课程作业页";
+            }
+            else
+            {
+                url = "https://pro.yuketang.cn/v2/web/index";
+                direct = false;
+                rowTooltip = "打开荷塘雨课堂";
+                detailSubtitle = "雨课堂首页";
+            }
+        }
+
+        string accentLight = site == "learn" ? "7B3FA0" : "1D63D5";
+        string accentDark = site == "learn" ? "C79BF2" : "82B4FF";
+
+        _ = direct;
+        return new TaskDecoration(
+            HidePriority: task.Priority == TodoistP3,
+            RowAction: new TaskAction(
+                Label: "去提交",
+                Url: url,
+                Tooltip: rowTooltip,
+                AccentLight: accentLight,
+                AccentDark: accentDark),
+            DetailAction: new TaskAction(
+                Label: $"前往{platformName}提交",
+                Url: url,
+                Tooltip: rowTooltip,
+                Subtitle: detailSubtitle,
+                AccentLight: accentLight,
+                AccentDark: accentDark));
+    }
+
+    public void Dispose()
+    {
+        byKey.Clear();
+        byTaskId.Clear();
+        host = null;
+    }
+
+    void RefreshIfChanged(bool force = false)
+    {
+        if (host == null || string.IsNullOrEmpty(indexPath)) return;
+        try
+        {
+            var info = new FileInfo(indexPath);
+            if (!info.Exists)
+            {
+                if (hasIndexFile || force)
+                {
+                    hasIndexFile = false;
+                    cachedStamp = default;
+                    cachedLength = -1;
+                    byKey = new(StringComparer.Ordinal);
+                    byTaskId = new(StringComparer.Ordinal);
+                }
+                return;
+            }
+
+            if (!force && hasIndexFile && info.LastWriteTimeUtc == cachedStamp && info.Length == cachedLength)
+                return;
+
+            var encrypted = File.ReadAllBytes(indexPath);
+            var raw = host.UnprotectCurrentUser(encrypted);
+            if (raw == null || raw.Length == 0) return;
+
+            var store = JsonSerializer.Deserialize<LinkStore>(Encoding.UTF8.GetString(raw), JsonOptions);
+            byKey = store?.ByKey != null
+                ? new Dictionary<string, LinkEntry>(store.ByKey, StringComparer.Ordinal)
+                : new Dictionary<string, LinkEntry>(StringComparer.Ordinal);
+            byTaskId = store?.ByTaskId != null
+                ? new Dictionary<string, string>(store.ByTaskId, StringComparer.Ordinal)
+                : new Dictionary<string, string>(StringComparer.Ordinal);
+            hasIndexFile = true;
+            cachedStamp = info.LastWriteTimeUtc;
+            cachedLength = info.Length;
+        }
+        catch
+        {
+            // Keep prior cache or empty state on transient read error.
+        }
+    }
+
+    static (string Site, string Key, string? CourseId)? ParseSyncMarker(string? details)
+    {
+        if (string.IsNullOrEmpty(details)) return null;
+        foreach (var rawLine in details.Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (!line.StartsWith(MarkerPrefix, StringComparison.Ordinal)) continue;
+            var key = line[MarkerPrefix.Length..].Trim();
+            var parsed = ParseKey(key);
+            if (parsed != null) return parsed;
+        }
+        return null;
+    }
+
+    static (string Site, string Key, string? CourseId)? ParseKey(string key)
+    {
+        if (key.StartsWith("wl:", StringComparison.Ordinal))
+        {
+            var id = key[3..];
+            if (IsSafeId(id)) return ("learn", key, null);
+        }
+        else if (key.StartsWith("yk:", StringComparison.Ordinal))
+        {
+            var rest = key[3..];
+            var sep = rest.IndexOf(':');
+            if (sep > 0 && sep < rest.Length - 1)
+            {
+                var cid = rest[..sep];
+                if (IsSafeId(cid)) return ("rain", key, cid);
+            }
+        }
+        return null;
+    }
+
+    static string? NormalizeSite(string? site) => site switch
+    {
+        "learn" => "learn",
+        "rain" => "rain",
+        _ => null
+    };
+
+    static bool IsSafeId(string? value) => !string.IsNullOrEmpty(value) && SafeIdRegex().IsMatch(value);
+
+    static string? SafeIdOrNull(string? value) => IsSafeId(value) ? value : null;
+}

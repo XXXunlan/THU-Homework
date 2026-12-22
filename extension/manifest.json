@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "清华作业清单",
+  "version": "0.3.0",
+  "description": "查询网络学堂与荷塘雨课堂未完成作业，可通过本机程序同步到 Todoist 的私人项目「课程作业」。",
+  "permissions": ["alarms", "storage", "nativeMessaging"],
+  "background": {"service_worker": "worker.js"},
+  "action": {"default_title": "打开清华作业清单"},
+  "options_page": "index.html",
+  "content_scripts": [
+    {
+      "matches": ["https://learn.tsinghua.edu.cn/f/wlxt/index/course/student/", "https://learn.tsinghua.edu.cn/f/wlxt/index/course/student/index*","https://learn.tsinghua.edu.cn/f/wlxt/index/course/student/?*"],
+      "js": ["common.js","learn.js"]
+    },
+    {
+      "matches": ["https://pro.yuketang.cn/v2/web/index*"],
+      "js": ["common.js","rain.js"]
+    }
+  ]
+}
