@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "清华作业清单",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "查询网络学堂与荷塘雨课堂未完成作业，支持通过 Todoist 个人 API 或本机程序同步。",
-  "permissions": ["alarms", "storage", "nativeMessaging"],
-  "host_permissions": ["https://api.todoist.com/*"],
+  "permissions": ["alarms", "storage", "nativeMessaging", "webRequest", "webRequestAuthProvider"],
+  "host_permissions": ["https://api.todoist.com/*", "http://166.111.236.164/*"],
   "background": {"service_worker": "worker.js"},
   "action": {"default_title": "打开清华作业清单"},
   "options_page": "index.html",

@@ -1,5 +1,5 @@
 'use strict';
-if (typeof importScripts === 'function') importScripts('rules.js', 'todoist.js');
+if (typeof importScripts === 'function') importScripts('rules.js', 'todoist.js', 'tyche-auth.js');
 const sites = {learn:'https://learn.tsinghua.edu.cn/', rain:'https://pro.yuketang.cn/v2/web/index'};
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
 const day = ms => new Date(ms+8*3600000).toISOString().slice(0,10);

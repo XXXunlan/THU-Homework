@@ -6,15 +6,16 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {chromium} from 'playwright-core';
-import {isTycheChallenge} from '../tools/tyche-auth.mjs';
+import auth from '../extension/tyche-auth.js';
+const {isTycheChallenge}=auth;
 
 const origin='http://166.111.236.164:6080';
 test('OJ 只匹配固定服务器、端口、路径及 Basic 认证域，拒绝代理和第三方子请求',()=>{
   const d={url:origin+'/tyche/',statusCode:401,scheme:'basic',isProxy:false,
-    challenger:{host:'166.111.236.164',port:6080},frameId:0,type:'main_frame',realm:'Input password'};
+    challenger:{host:'166.111.236.164',port:6080},tabId:5,frameId:0,type:'main_frame',realm:'Input password'};
   assert.ok(isTycheChallenge(d));
   assert.ok(isTycheChallenge({...d,type:'xmlhttprequest',initiator:origin}));
-  for(const patch of [{isProxy:true},{frameId:1},{scheme:'digest'},{realm:'Other'},{statusCode:407},
+  for(const patch of [{isProxy:true},{frameId:1},{tabId:-1},{scheme:'digest'},{realm:'Other'},{statusCode:407},
     {challenger:{host:'other.test',port:6080}},{challenger:{...d.challenger,port:80}},
     {url:origin+'/tyche/../other'},{url:origin+'/tyche2/'},{url:'http://166.111.236.164:6081/tyche/'},
     {url:'http://other.test/tyche/'},{type:'script',initiator:'http://other.test'}]) {
@@ -37,6 +38,7 @@ test('隔离 Edge MV3 在后台响应 Basic 首次认证、登录失效和错误
     const header=req.headers.authorization;
     const ok=header==='Basic '+Buffer.from('demo:'+expected).toString('base64');
     hits.push(ok?'ok':header?'denied':'anonymous');
+    if(hits.length>3) {res.writeHead(429).end();return;}
     if(!ok) {
       res.writeHead(401,{'WWW-Authenticate':'Basic realm="Input password"'}).end();
       return;
@@ -54,23 +56,20 @@ test('隔离 Edge MV3 在后台响应 Basic 首次认证、登录失效和错误
     server.close();
     await fs.rm(dir,{recursive:true,force:true});
   });
-  const source=await fs.readFile(new URL('../tools/tyche-auth.mjs',import.meta.url),'utf8');
+  const source=await fs.readFile(new URL('../extension/tyche-auth.js',import.meta.url),'utf8');
   assert.ok(source.includes(origin));
-  await fs.writeFile(path.join(dir,'tyche.mjs'),source.replace(origin,local));
+  await fs.writeFile(path.join(dir,'tyche-auth.js'),source.replace(origin,local));
   await fs.writeFile(path.join(dir,'manifest.json'),JSON.stringify({
     manifest_version:3,name:'Tyche loopback only',version:'1.0',
     permissions:['webRequest','webRequestAuthProvider'],
     host_permissions:['http://127.0.0.1/*'],
-    background:{service_worker:'worker.js',type:'module'}
+    background:{service_worker:'worker.js'}
   }));
   await fs.writeFile(path.join(dir,'worker.js'),[
-    "import {installTycheAuth} from './tyche.mjs';",
+    "importScripts('tyche-auth.js');",
     'globalThis.calls=0;',
-    'const open=installTycheAuth(async()=>{',
-    '  globalThis.calls++;',
-    "  return {username:'demo',password:globalThis.fixture};",
-    '});',
-    'globalThis.check=fixture=>{globalThis.fixture=fixture;return open()};'
+    'const rawFetch=globalThis.fetch;',
+    'globalThis.fetch=(...args)=>{globalThis.calls++;return rawFetch(...args)};'
   ].join('\n'));
 
   async function start() {
@@ -83,7 +82,8 @@ test('隔离 Edge MV3 在后台响应 Basic 首次认证、登录失效和错误
     hits.length=0;
     const before=await worker.evaluate(()=>globalThis.calls);
     const pagePromise=context.waitForEvent('page',{timeout:5000});
-    await worker.evaluate(value=>globalThis.check(value),fixture);
+    await fs.writeFile(path.join(dir,'tyche.local.json'),JSON.stringify({username:'demo',password:fixture}));
+    await worker.evaluate(url=>chrome.tabs.create({url,active:false}),local+'/tyche/#!html/Login.html');
     const page=await pagePromise;
     if(success) await page.locator('#login_form').waitFor({timeout:4500});
     else {

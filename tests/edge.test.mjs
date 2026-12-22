@@ -8,10 +8,11 @@ import os from 'node:os';
 const learn='https://learn.tsinghua.edu.cn', rain='https://pro.yuketang.cn';
 const home='/f/wlxt/index/course/student/';
 const hw='/b/wlxt/kczy/zy/student/zyListWj';
+const fixtureCopy = {recursive:true,filter:file=>!path.basename(file).includes('.local.')};
 
 test('Edge MV3 真实后台任务、模拟两个站点、部分失败与缓存', {timeout:45000}, async t=>{
   const extension = await fs.mkdtemp(path.join(os.tmpdir(),'thu-hw-test-'));
-  await fs.cp('extension',extension,{recursive:true});
+  await fs.cp('extension',extension,fixtureCopy);
   const worker = path.join(extension,'worker.js');
   // Wait until the network fixtures are installed before creating any tabs.
   await fs.writeFile(worker,(await fs.readFile(worker,'utf8')).replace('async function execute() {',
@@ -150,7 +151,7 @@ test('Edge MV3 真实后台任务、模拟两个站点、部分失败与缓存',
 
 test('排除规则管理、快捷忽略同系列/单项/整课、折叠展示、角标与清理、JSON导入导出', {timeout:45000}, async t => {
   const extension = await fs.mkdtemp(path.join(os.tmpdir(), 'thu-hw-rules-test-'));
-  await fs.cp('extension', extension, { recursive: true });
+  await fs.cp('extension', extension, fixtureCopy);
   const worker = path.join(extension, 'worker.js');
   await fs.writeFile(worker, (await fs.readFile(worker, 'utf8'))
     .replace('async function execute() {', 'async function execute() { while (!globalThis.fixturesReady) await sleep(100);')
@@ -358,7 +359,7 @@ test('排除规则管理、快捷忽略同系列/单项/整课、折叠展示、
 
 test('直连 Todoist API 模式：验证 Token、私人项目新建与选择、预览/同步/自动同步/清理及断开清除', { timeout: 45000 }, async t => {
   const extension = await fs.mkdtemp(path.join(os.tmpdir(), 'thu-hw-direct-test-'));
-  await fs.cp('extension', extension, { recursive: true });
+  await fs.cp('extension', extension, fixtureCopy);
   const worker = path.join(extension, 'worker.js');
   await fs.writeFile(worker, (await fs.readFile(worker, 'utf8'))
     .replace('async function execute() {', 'async function execute() { while (!globalThis.fixturesReady) await sleep(100);')
