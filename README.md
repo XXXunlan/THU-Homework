@@ -1,6 +1,6 @@
 # 清华作业清单 (THU-Homework)
 
-面向清华大学**网络学堂**和**荷塘雨课堂**的 Microsoft Edge 浏览器扩展。复用日常 Edge 配置中的登录状态，在后台只读抓取未完成作业并支持自定义排除规则；可选配合 Windows 本机程序同步到 Todoist，并通过 [TodoFly](https://github.com/XXXunlan/TodoFly) 插件直达作业提交页。
+面向清华大学**网络学堂**和**荷塘雨课堂**的 Microsoft Edge 浏览器扩展。复用日常 Edge 配置中的登录状态，在后台只读抓取未完成作业并支持自定义排除规则；支持在扩展内直接通过 Todoist 个人 API Token 同步作业（无需安装其他客户端），也可选择配合 Windows 本机程序复用 [TodoFly](https://github.com/XXXunlan/TodoFly) 授权并提供提交页直达插件。
 
 [安装与使用](#安装与使用) · [排除规则](#排除规则) · [接入 Todoist](#接入-todoist可选) · [TodoFly 插件](#todofly-插件适配可选) · [开发与测试](#开发与测试) · [GPL-3.0-only](LICENSE)
 
@@ -9,20 +9,23 @@
 - **双平台只读抓取**：使用当前 Edge 会话后台打开临时标签页，通过同源请求读取网络学堂本学期未交作业与荷塘雨课堂未归档班级作业（支持全部待办与学习日志自动回退）。运行时不需要 Node.js 或本地后台服务器。
 - **定时检查与补查**：每天北京时间 08:00 自动检查；如果当天 08:00 之后才打开 Edge 且当日尚无检查记录，会自动补查一次。
 - **作业排除规则**：支持按平台、课程名和作业标题过滤不需要关注的通知或报名项，提供「忽略此项」「忽略同系列」「忽略此课」快捷操作与命中预览，并支持规则 JSON 导入导出。
-- **可选同步至 Todoist（Windows）**：本机程序复用当前 Windows 用户在 [TodoFly](https://github.com/XXXunlan/TodoFly) 中的授权，直连 Todoist API v1。支持预览逐项核对、去重保护、写入后回读校验、可选自动同步及按规则清理未完成任务。
+- **可选同步至 Todoist（双途径）**：
+  - **扩展内直连 Todoist API（无需 TodoFly）**：输入个人 API Token 即可自动读取账户下的私人项目列表，支持自由选择目标私人项目或一键新建，无需安装本机程序，Windows / macOS / Linux 通用。
+  - **Windows 本机程序（复用 [TodoFly](https://github.com/XXXunlan/TodoFly) 授权）**：由本机程序解密 TodoFly 的 DPAPI 授权直连 Todoist API v1，并同步维护提交页直达索引。
+  - 两种途径均提供写入前预览逐项核对、去重保护、写入后独立回读校验、可选自动同步及按规则清理未完成任务。
 - **可选 TodoFly 插件适配**：配合 [TodoFly](https://github.com/XXXunlan/TodoFly) 1.4.0+ 使用时，自动在任务行和详情页显示直达提交页的快捷按钮，并隐藏同步作业默认的 P3 优先级标识，不在云端任务中写入网址。
 
 ## 安装与使用
 
 ### 运行环境
 
-- **基础抓取与排除规则**：Microsoft Edge。
-- **Todoist 本机同步（可选）**：64 位 Windows、系统内置 .NET Framework 4.8，以及同一 Windows 账户下已登录的 [TodoFly](https://github.com/XXXunlan/TodoFly)。
+- **基础抓取、排除规则与 Todoist API 直连**：Microsoft Edge（Windows / macOS / Linux 均可）。
+- **Todoist 本机程序模式（可选）**：64 位 Windows、系统内置 .NET Framework 4.8，以及同一 Windows 账户下已登录的 [TodoFly](https://github.com/XXXunlan/TodoFly)。
 - **TodoFly 插件编译（可选）**：.NET 10 SDK 与 [TodoFly](https://github.com/XXXunlan/TodoFly) 1.4.0+（带 `TodoFly.Plugins.dll`）。
 
 ### 加载扩展
 
-1. 下载或克隆本仓库到本地固定目录（加载后请保留该目录，移动路径后需重新加载并重装本机程序）。
+1. 下载或克隆本仓库到本地固定目录（加载后请保留该目录；若使用 Windows 本机程序，移动路径后需重新加载并重装本机程序）。
 2. 在日常使用的 Edge 配置中打开 `edge://extensions/`，开启**开发人员模式**。
 3. 点击**加载解压缩的扩展**，选择仓库内的 **`extension`** 文件夹（不要选择仓库根目录）。
 4. 安装后扩展会自动查询一次。点击工具栏上的「清华作业清单」图标可打开清单页。
@@ -51,18 +54,29 @@
 - **快捷操作**：作业列表每项提供「忽略此项」「忽略同系列」「忽略此课」。其中「忽略同系列」会自动识别标题中的日期或序号生成候选规则，并在确认前预览当前清单中的命中结果。
 - **可逆与导入导出**：被排除的作业保留在页面底部的折叠区，不计入未完成数与角标，也不参与 Todoist 同步，可随时停用或删除对应规则恢复。规则支持导出为 JSON 以及合并/覆盖导入。
 - **默认规则**：首次安装内置一条网络学堂查卷报名的默认规则，可在规则区直接停用、编辑或删除。
-- **可选清理已同步任务**：添加规则时可勾选「同时清理 Todoist 中已同步的未完成任务」（默认关闭）。启用后仅删除「课程作业」中同步标识唯一匹配、非周期且不含其他同步标识的开放任务，并保留已完成任务。
+- **可选清理已同步任务**：添加规则时可勾选「同时清理 Todoist 中已同步的未完成任务」（默认关闭）。启用后仅删除目标 Todoist 项目中同步标识唯一匹配、非周期且不含其他同步标识的开放任务，并保留已完成任务。
 
 ## 接入 Todoist（可选）
 
-### 前置条件
+扩展支持**两种**连接 Todoist 的途径，可在清单页 Todoist 卡片右上角的**连接方式**弹窗中随时切换。
 
-1. 在 Todoist 中新建或准备好一个名为 **`课程作业`** 的**私人**项目，记下其项目 ID（打开项目页时网址末尾的字母数字串）。
+### 方式一：扩展内直连 Todoist API（无需 TodoFly，推荐独立使用）
+
+无需安装 TodoFly 或运行本机脚本，适合所有平台：
+
+1. 打开 Todoist 的「设置 › 集成 › 开发者」（https://app.todoist.com/app/settings/integrations/developer），复制你的**个人 API Token**。
+2. 打开扩展清单页，点击 Todoist 卡片右上角的**连接方式**，选择**直连 Todoist API（无需 TodoFly）**。
+3. 粘贴个人 API Token，点击**验证并加载项目**。扩展会自动拉取你账户下的私人项目（自动过滤共享、已归档项目与收件箱，若存在名为「课程作业」的项目会优先选中）。
+4. 在下拉框中选择任意目标私人项目，或在下方输入名称点击**新建并选中**一键创建私人项目，最后点击**保存设置**。
+5. 如需更换 Token 或清除凭据，再次打开**连接方式**点击**更换 Token**或**断开并清除**即可。
+
+### 方式二：Windows 本机程序（通过 TodoFly 授权）
+
+如果你在 Windows 上同时使用 [TodoFly](https://github.com/XXXunlan/TodoFly)，可继续通过本机程序复用其加密授权，并同时获得 TodoFly 提交页直达插件：
+
+1. 在 Todoist 中准备一个名为 **`课程作业`** 的**私人**项目，记下其项目 ID（项目页网址末尾的字母数字串）。
 2. 在同一 Windows 账户下登录 [TodoFly](https://github.com/XXXunlan/TodoFly)（无需保持 TodoFly 窗口常驻，本机程序只读取其加密授权文件）。
-
-### 安装本机同步程序
-
-在仓库根目录用 PowerShell 执行：
+3. 在仓库根目录用 PowerShell 执行：
 
 ```powershell
 .\native\install.ps1 -ProjectId '<替换为你的私人项目ID>'
@@ -70,22 +84,26 @@
 
 - 脚本会使用系统自带的 .NET Framework 4.8 C# 编译器编译 `ThuHomework.exe` 至 `%LOCALAPPDATA%\THU-Homework\host\`，按当前 `extension` 目录的绝对路径计算扩展 ID，并注册当前用户的 Edge Native Messaging 清单。
 - 本机已安装过、仅更新代码重新编译时可省略 `-ProjectId`；如果暂不需要编译 TodoFly 插件，可加上 `-SkipPlugin`。
-- 随后回到 `edge://extensions/` 重新加载本扩展，并允许扩展与本机应用通信。
+- 随后回到 `edge://extensions/` 重新加载本扩展，并允许扩展与本机应用通信。扩展默认采用本机程序模式，若此前切换过直连模式，可在**连接方式**中切回**Windows 本机程序（通过 TodoFly 授权）**。
 
 ### 预览与同步
 
+无论采用哪种连接方式，同步操作流程完全一致：
+
 1. 打开扩展结果页，点击**预览同步**，可展开**逐项核对**查看计划新增、更新、一致、已完成及待核对的条目。
 2. 核对无误后点击**确认同步**写入本轮变更。
-3. 需要无人值守同步时，勾选**每次刷新后自动同步（含每天 08:00）**，从下次刷新起生效；取消勾选后仍会按时在本地抓取。
+3. 需要无人值守同步时，勾选**每次刷新后自动同步（含每天 08:00）**，从下次刷新起生效；取消勾选后仍会按时在本地抓取。切换连接方式或更换目标项目时，会自动暂停自动同步并清空旧预览，需重新预览确认。
 
 ### 同步规则与安全边界
 
-- **令牌隔离**：只有本机程序通过当前 Windows 用户的 DPAPI 解密 `%LOCALAPPDATA%\TodoFly\account.dat`，且只向 `https://api.todoist.com/api/v1/` 发送请求（禁止重定向）。令牌不会传递给扩展。
+- **令牌隔离**：
+  - **API 直连模式**：个人 API Token 仅保存在当前 Edge 配置的扩展私有存储中（`TRUSTED_CONTEXTS`，普通网页与内容脚本无法读取；页面仅显示末 4 位掩码，报错信息与导出文件均不含 Token），且仅向 `https://api.todoist.com/api/v1/` 发送请求（禁止重定向、不携带 Cookie），不会读取 TodoFly 文件。
+  - **本机程序模式**：只有本机程序通过当前 Windows 用户的 DPAPI 解密 `%LOCALAPPDATA%\TodoFly\account.dat`，同样直连 `https://api.todoist.com/api/v1/` 且禁止重定向，令牌不会传递给扩展。
 - **任务格式**：写入 Todoist 的标题为 `课程名｜原题名`，优先级为 `P3`；备注保留来源、北京时间截止和同步标识（`wl:<作业ID>` 或 `yk:<班级ID>:<原题名>`），不写入网页链接以保持移动端整洁。
-- **去重与保守更新**：仅同步状态为 `ok` 的完整平台结果，且拒绝同步超过 1 小时的旧抓取结果。写入前先分页核对进行中与已完成任务；常规同步不关闭、删除或重开任何任务，仅校正唯一匹配开放任务的 P3、已知截止及对应备注行，保留手写说明和含其他同步标识的任务。
+- **去重与保守更新**：仅同步状态为 `ok` 的完整平台结果，且拒绝同步超过 1 小时的旧抓取结果；目标项目必须为非共享、未归档的私人项目。写入前先分页核对进行中与已完成任务；常规同步不关闭、删除或重开任何任务，仅校正唯一匹配开放任务的 P3、已知截止及对应备注行，保留手写说明和含其他同步标识的任务。
 - **写入回读**：每次新建、修改或清理后都会独立 `GET` 回读校验，遇到重复或冲突标记为「待核对」并跳过。
 
-### 命令行复查（可选）
+### 命令行复查（本机程序模式可选）
 
 扩展导出 JSON 后，也可以在 PowerShell 中直接调用本机程序核对或同步：
 
@@ -106,7 +124,7 @@ $plan.rows | Format-Table action,name,deadline
 
 运行 `.\native\install.ps1` 时，若本机已安装 [TodoFly](https://github.com/XXXunlan/TodoFly) 1.4.0+（存在 `%LOCALAPPDATA%\Programs\TodoFly\sdk\TodoFly.Plugins.dll`）和 .NET 10 SDK，脚本会自动编译 `plugin/` 目录下的「清华作业适配」插件并部署到 `%LOCALAPPDATA%\TodoFly\plugins\thu-homework\`。
 
-- **本机链接索引**：刷新或同步完成后，本机程序会将校验通过的课程标识、提交页标识（网络学堂 `xszyid` / 雨课堂 `leaf_id`）及 Todoist 任务映射用当前 Windows 用户的 DPAPI 加密写入 `%LOCALAPPDATA%\THU-Homework\links.dat`（未开启自动同步时也会静默更新索引，不访问 Todoist）。
+- **本机链接索引**：在本机程序模式下，刷新或同步完成后，本机程序会将校验通过的课程标识、提交页标识（网络学堂 `xszyid` / 雨课堂 `leaf_id`）及 Todoist 任务映射用当前 Windows 用户的 DPAPI 加密写入 `%LOCALAPPDATA%\THU-Homework\links.dat`（未开启自动同步时也会静默更新索引，不访问 Todoist）。
 - **界面效果**：在 TodoFly 中，识别出的清华作业默认隐藏 P3 标识，并在任务行右侧显示「去提交」、在详情页显示直达网络学堂或荷塘雨课堂提交页的按钮（缺少提交页标识时自动回退到课程作业页）。普通手动任务不受影响，可在 TodoFly「设置 › 插件」中随时开关或卸载。
 
 ## 数据口径与隐私说明
@@ -115,13 +133,13 @@ $plan.rows | Format-Table action,name,deadline
 - **网络学堂口径**：读取当前学期全部课程与未交统计，跳过明确为零的课程，分页拉取未交列表（每页 50 条）。保留逾期正式作业及列表附带的纯文本说明。程序设计类课程仍按网络学堂的未交状态记录，暂不核对 OJ。
 - **荷塘雨课堂口径**：读取「我听的课」中全部未归档班级，按班级 ID 区分同名班。优先查询网页「全部待办」接口并仅保留类型 `6` 的作业；班级无待办入口或接口异常时自动回退至学习日志，检查类型 `19` 作业的作答状态。排除考试、课堂、签到、公告和课件。两个平台均限制单次最多并行查询 4 门课。
 - **时间与完整性**：截止时间统一规范化为北京时间（`+08:00`），平台未注明截止时记为 `null` 不推算。导出 JSON 中 `results.learn.status` 与 `results.rain.status` 仅在为 `ok` 时视为完整快照（`partial` 表示部分班级失败，`error` 表示平台读取失败），不会把请求失败或登录过期当作零作业。
-- **个人数据**：抓取缓存保存在扩展本地存储，导出的 JSON 含个人课程与作业信息，请留在本机，切勿提交到公开仓库。
+- **个人数据**：抓取缓存保存在扩展本地存储，导出的 JSON 含个人课程与作业信息（不含 Todoist Token），请留在本机，切勿提交到公开仓库。
 
 ## 项目结构
 
 ```text
 THU-Homework/
-├─ extension/    # Edge Manifest V3 扩展（后台抓取、规则引擎、清单与设置页）
+├─ extension/    # Edge Manifest V3 扩展（后台抓取、规则引擎、Todoist API 直连客户端、清单与设置页）
 ├─ native/       # Windows 本机同步程序（C# / .NET Framework 4.8）与安装脚本
 ├─ plugin/       # TodoFly 1.4.0+ 适配插件（C# / .NET 10）
 └─ tests/        # 单元测试、Playwright 隔离 Edge 端到端测试与离线 API 测试
@@ -147,16 +165,19 @@ npm test
 测试全部使用虚构作业数据和模拟接口，不会读取 TodoFly 授权、不连接真实教务平台或 Todoist 账户，也不要求为日常 Edge 开启远程调试端口。覆盖范围包括：
 
 - 排除规则引擎校验、多条件组合、同系列日期/序号识别与 JSON 导入导出单元测试；
+- 扩展内直连 Todoist API v1 的 Token 校验、私人项目分页过滤与新建、80 天分段完成记录、去重、指纹、写入回读、清理与错误脱敏单元测试；
 - 北京时间 08:00 调度、当日补查与多入口统一过滤测试；
-- Playwright Core 启动隔离无头 Edge 的端到端扩展流程测试（含模拟站点、延迟登录跳转、规则管理与快捷忽略）；
-- 离线模拟 Todoist API v1 的分页、去重、截止比对、预览指纹、写入回读、冲突跳过、任务清理与 `links.dat` 联动测试。
+- Playwright Core 启动隔离无头 Edge 的端到端扩展流程测试（含模拟站点、延迟登录跳转、规则管理与快捷忽略、直连 Todoist API 完整配置与同步清理流程）；
+- Windows 本机程序离线模拟 Todoist API v1 的分页、去重、截止比对、预览指纹、写入回读、冲突跳过、任务清理与 `links.dat` 联动测试。
 
 ## 常见问题与卸载
 
-- **本机同步提示连接失败**：检查 `%LOCALAPPDATA%\THU-Homework\host\host.json` 中的路径和 `allowed_origins`，以及注册表 `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\cn.thu.homework.todoist`。如果移动了仓库目录，需重新运行 `.\native\install.ps1` 并在 Edge 重新加载 `extension/`。
-- **Todoist 返回 401 / 403 / 404**：`401` 请在 [TodoFly](https://github.com/XXXunlan/TodoFly) 中重新验证登录；`403` 或 `404` 请核对项目是否为本人私有项目「课程作业」以及项目 ID 是否正确（更换项目需重新传 `-ProjectId` 运行安装脚本）。
+- **本机同步提示连接失败**：检查 `%LOCALAPPDATA%\THU-Homework\host\host.json` 中的路径和 `allowed_origins`，以及注册表 `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\cn.thu.homework.todoist`。如果移动了仓库目录，需重新运行 `.\native\install.ps1` 并在 Edge 重新加载 `extension/`；或者直接在扩展「连接方式」中改用「直连 Todoist API」。
+- **Todoist 返回 401 / 403 / 404**：
+  - **API 直连模式**：`401` 请点击「连接方式」重新验证或更换个人 API Token；`403` / `404` 请在弹窗中刷新项目列表并确认目标项目为本人未归档的私人项目。
+  - **本机程序模式**：`401` 请在 [TodoFly](https://github.com/XXXunlan/TodoFly) 中重新验证登录；`403` 或 `404` 请核对项目是否为本人私有项目「课程作业」以及项目 ID 是否正确（更换项目需重新传 `-ProjectId` 运行安装脚本）。
 - **雨课堂同班改名出现待核对**：雨课堂旧同步标识包含原题名，教师改名后可能被视为新任务，请展开「逐项核对」人工确认。
-- **停用与卸载**：关闭扩展即可停止抓取与同步；如需彻底移除本机同步程序，删除注册表项 `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\cn.thu.homework.todoist` 与 `%LOCALAPPDATA%\THU-Homework\` 目录即可（不会删除 TodoFly 授权或云端 Todoist 任务）。TodoFly 插件可在 TodoFly「设置 › 插件」中直接卸载。
+- **停用与卸载**：关闭扩展即可停止抓取与同步；API 直连模式可在「连接方式」中点击**断开并清除**立即移除本地保存的 Token；如需彻底移除 Windows 本机同步程序，删除注册表项 `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\cn.thu.homework.todoist` 与 `%LOCALAPPDATA%\THU-Homework\` 目录即可（不会删除 TodoFly 授权或云端 Todoist 任务）。TodoFly 插件可在 TodoFly「设置 › 插件」中直接卸载。
 
 ## 许可证
 
