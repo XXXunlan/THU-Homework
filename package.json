@@ -1,6 +1,6 @@
 {
   "name": "thu-homework",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Microsoft Edge extension and Windows native companion for tracking unfinished THU Web Learning and Rain Classroom homework, with optional Todoist sync and TodoFly plugin.",
   "license": "GPL-3.0-only",
   "private": true,

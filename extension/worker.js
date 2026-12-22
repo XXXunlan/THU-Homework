@@ -1,10 +1,39 @@
 'use strict';
-if (typeof importScripts === 'function') importScripts('rules.js');
+if (typeof importScripts === 'function') importScripts('rules.js', 'todoist.js');
 const sites = {learn:'https://learn.tsinghua.edu.cn/', rain:'https://pro.yuketang.cn/v2/web/index'};
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
 const day = ms => new Date(ms+8*3600000).toISOString().slice(0,10);
 const morning = ms => Date.parse(day(ms)+'T08:00:00+08:00');
 let running, syncing;
+
+function normalizeTodoistConfig(raw) {
+  const transport = raw?.transport === 'direct' ? 'direct' : 'native';
+  const projectId = typeof raw?.projectId === 'string' ? raw.projectId.trim() : '';
+  const projectName = typeof raw?.projectName === 'string' && raw.projectName.trim()
+    ? raw.projectName.trim()
+    : (transport === 'native' ? '课程作业' : '');
+  return { transport, projectId, projectName };
+}
+
+async function getTodoistState() {
+  const { todoistConfig, todoistDirectToken } = await chrome.storage.local.get(['todoistConfig', 'todoistDirectToken']);
+  const config = normalizeTodoistConfig(todoistConfig);
+  const token = typeof todoistDirectToken === 'string' ? todoistDirectToken.trim() : '';
+  return {
+    config,
+    token,
+    hasToken: !!token,
+    tokenHint: token && typeof TodoistDirect !== 'undefined' ? TodoistDirect.maskToken(token) : ''
+  };
+}
+
+function directErrorText(err, fallback) {
+  if (typeof TodoistDirect !== 'undefined' && err instanceof TodoistDirect.SyncError) {
+    return err.message;
+  }
+  return fallback;
+}
+
 async function loadRules() {
   const {exclusionRules} = await chrome.storage.local.get('exclusionRules');
   if (exclusionRules === undefined) {
@@ -40,27 +69,59 @@ function compact(report) {
   }
   return {at:report.at,results};
 }
+
 async function todoist(mode,report,proof) {
   const at=report.at;
-  await chrome.storage.local.set({todo:{at,mode,busy:Date.now()}});
+  const { config, token } = await getTodoistState();
+  await chrome.storage.local.set({todo:{at,mode,transport:config.transport,busy:Date.now()}});
   let result;
-  try {
-    result=await chrome.runtime.sendNativeMessage('cn.thu.homework.todoist',{mode,report:compact(report),proof});
-    if(!result?.error && result?.mode!==mode) throw Error();
-  } catch {
-    result={error:'未能连接本机同步程序，请检查安装和扩展权限，再重新预览'};
+  if (config.transport === 'direct') {
+    if (!token || !config.projectId) {
+      result = {error:'尚未连接 Todoist，请点击「连接方式」输入个人 API Token 并选择私人项目'};
+    } else {
+      try {
+        result = await TodoistDirect.runSync(token, config.projectId, compact(report), mode, proof);
+        if (result?.projectName && result.projectName !== config.projectName) {
+          await chrome.storage.local.set({ todoistConfig: { ...config, projectName: result.projectName } });
+        }
+      } catch (e) {
+        result = {error: directErrorText(e, '直连 Todoist 同步失败，请稍后重试')};
+      }
+    }
+  } else {
+    try {
+      result=await chrome.runtime.sendNativeMessage('cn.thu.homework.todoist',{mode,report:compact(report),proof});
+      if(!result?.error && result?.mode!==mode) throw Error();
+    } catch {
+      result={error:'未能连接本机同步程序，请检查安装和扩展权限，或改用「直连 Todoist API」'};
+    }
   }
-  await chrome.storage.local.set({todo:{...result,mode,at}});
+  await chrome.storage.local.set({todo:{...result,mode,at,transport:config.transport}});
   await updateBadge(report,result);
 }
 
 async function cleanupTodoist(at, matched) {
   const runCleanup = async () => {
-    try {
-      const results = {};
-      for (const site of ['learn', 'rain']) {
-        results[site] = {status: 'ok', items: packItems(matched[site] ?? [])};
+    const { config, token } = await getTodoistState();
+    const results = {};
+    for (const site of ['learn', 'rain']) {
+      results[site] = {status: 'ok', items: packItems(matched[site] ?? [])};
+    }
+    if (config.transport === 'direct') {
+      if (!token || !config.projectId) {
+        return {error: '尚未连接 Todoist，请在「连接方式」中完成配置'};
       }
+      try {
+        const result = await TodoistDirect.runCleanup(token, config.projectId, {at, results});
+        if (result?.projectName && result.projectName !== config.projectName) {
+          await chrome.storage.local.set({ todoistConfig: { ...config, projectName: result.projectName } });
+        }
+        return result;
+      } catch (e) {
+        return {error: directErrorText(e, '直连 Todoist 清理任务失败，请稍后重试')};
+      }
+    }
+    try {
       const result = await chrome.runtime.sendNativeMessage('cn.thu.homework.todoist', {
         mode: 'cleanup',
         report: {at, results}
@@ -78,6 +139,110 @@ async function cleanupTodoist(at, matched) {
   const tracked = p.finally(()=>{if(syncing===tracked) syncing=null;});
   syncing = tracked;
   return await tracked;
+}
+
+async function handleTodoistGetStatus() {
+  const { config, hasToken, tokenHint } = await getTodoistState();
+  return { ok: true, config, hasToken, tokenHint };
+}
+
+async function handleTodoistFetchProjects(rawToken) {
+  const state = await getTodoistState();
+  const token = typeof rawToken === 'string' && rawToken.trim() ? rawToken.trim() : state.token;
+  if (!token) return { ok: false, error: '请先输入 Todoist 个人 API Token' };
+  try {
+    const res = await TodoistDirect.listPrivateProjects(token);
+    return { ok: true, ...res };
+  } catch (e) {
+    return { ok: false, error: directErrorText(e, '无法读取 Todoist 项目列表，请检查网络或 Token') };
+  }
+}
+
+async function handleTodoistCreateProject(rawToken, name) {
+  const state = await getTodoistState();
+  const token = typeof rawToken === 'string' && rawToken.trim() ? rawToken.trim() : state.token;
+  if (!token) return { ok: false, error: '请先输入 Todoist 个人 API Token' };
+  try {
+    const project = await TodoistDirect.createPrivateProject(token, name);
+    const listed = await TodoistDirect.listPrivateProjects(token);
+    const projects = listed.projects.some(p => p.id === project.id)
+      ? listed.projects
+      : [project, ...listed.projects];
+    return { ok: true, project, projects, tokenHint: listed.tokenHint };
+  } catch (e) {
+    return { ok: false, error: directErrorText(e, '新建 Todoist 私人项目失败，请稍后重试') };
+  }
+}
+
+async function handleTodoistSaveConfig(msg) {
+  const transport = msg?.transport === 'direct' ? 'direct' : 'native';
+  const prev = await getTodoistState();
+  const { report, dailySync } = await chrome.storage.local.get(['report', 'dailySync']);
+
+  if (transport === 'native') {
+    const nextConfig = {
+      transport: 'native',
+      projectId: prev.config.projectId,
+      projectName: prev.config.projectName
+    };
+    const patch = { todoistConfig: nextConfig, todo: null };
+    if (prev.config.transport !== 'native' && dailySync) patch.dailySync = false;
+    await chrome.storage.local.set(patch);
+    if (report) await updateBadge(report, null);
+    return { ok: true, config: normalizeTodoistConfig(nextConfig), hasToken: prev.hasToken, tokenHint: prev.tokenHint };
+  }
+
+  const candidateToken = typeof msg?.token === 'string' && msg.token.trim() ? msg.token.trim() : prev.token;
+  if (!candidateToken) return { ok: false, error: '请先输入并验证 Todoist 个人 API Token' };
+  const projectId = typeof msg?.projectId === 'string' ? msg.projectId.trim() : '';
+  if (!projectId) return { ok: false, error: '请选择或新建一个私人 Todoist 项目' };
+
+  try {
+    const safeToken = TodoistDirect.validateToken(candidateToken);
+    const verified = await TodoistDirect.checkProject(safeToken, projectId);
+    const nextConfig = {
+      transport: 'direct',
+      projectId: verified.id,
+      projectName: verified.name
+    };
+    const targetChanged = prev.config.transport !== 'direct' || prev.config.projectId !== verified.id;
+    const patch = {
+      todoistConfig: nextConfig,
+      todoistDirectToken: safeToken,
+      todo: null
+    };
+    if (targetChanged && dailySync) patch.dailySync = false;
+    await chrome.storage.local.set(patch);
+    if (report) await updateBadge(report, null);
+    return {
+      ok: true,
+      config: nextConfig,
+      hasToken: true,
+      tokenHint: TodoistDirect.maskToken(safeToken)
+    };
+  } catch (e) {
+    return { ok: false, error: directErrorText(e, '保存 Todoist 连接失败，请检查 Token 与所选项目') };
+  }
+}
+
+async function handleTodoistDisconnect() {
+  const prev = await getTodoistState();
+  const { report } = await chrome.storage.local.get('report');
+  const nextConfig = {
+    transport: prev.config.transport,
+    projectId: '',
+    projectName: prev.config.transport === 'native' ? '课程作业' : ''
+  };
+  if (typeof chrome.storage.local.remove === 'function') {
+    await chrome.storage.local.remove('todoistDirectToken');
+  } else {
+    await chrome.storage.local.set({ todoistDirectToken: '' });
+  }
+  const patch = { todoistConfig: nextConfig, todo: null };
+  if (prev.config.transport === 'direct') patch.dailySync = false;
+  await chrome.storage.local.set(patch);
+  if (report) await updateBadge(report, null);
+  return { ok: true, config: nextConfig, hasToken: false, tokenHint: '' };
 }
 
 async function manual(mode) {
@@ -188,9 +353,13 @@ async function execute() {
     const filteredGood = ExclusionRules.applyRulesToGood(goodRaw, rules);
     await chrome.storage.local.set({rawReport, report, goodRaw, good:filteredGood, started:null, todo:null});
     await updateBadge(report, null);
-    if((await chrome.storage.local.get('dailySync')).dailySync) await todoist('auto',report);
-    else if(Object.values(report.results).some(x=>x.status==='ok' && x.items?.length)) {
-      chrome.runtime.sendNativeMessage('cn.thu.homework.todoist',{mode:'index',report:compact(report)}).catch(()=>{});
+    if((await chrome.storage.local.get('dailySync')).dailySync) {
+      await todoist('auto',report);
+    } else {
+      const { config } = await getTodoistState();
+      if(config.transport === 'native' && Object.values(report.results).some(x=>x.status==='ok' && x.items?.length)) {
+        chrome.runtime.sendNativeMessage('cn.thu.homework.todoist',{mode:'index',report:compact(report)}).catch(()=>{});
+      }
     }
   } finally { clearInterval(pulse); }
 }
@@ -220,6 +389,16 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
     saveRules(msg.rules, msg.cleanupRule).then(respond, e=>respond({ok:false, error:e?.message || '保存规则失败'}));
   } else if (msg && typeof msg === 'object' && msg.type === 'ensureRules') {
     loadRules().then(rules=>respond({ok:true, rules}), e=>respond({ok:false, error:e?.message || '读取规则失败'}));
+  } else if (msg && typeof msg === 'object' && msg.type === 'todoistGetStatus') {
+    handleTodoistGetStatus().then(respond, e=>respond({ok:false, error:e?.message || '读取 Todoist 配置失败'}));
+  } else if (msg && typeof msg === 'object' && msg.type === 'todoistFetchProjects') {
+    handleTodoistFetchProjects(msg.token).then(respond, e=>respond({ok:false, error:e?.message || '读取项目列表失败'}));
+  } else if (msg && typeof msg === 'object' && msg.type === 'todoistCreateProject') {
+    handleTodoistCreateProject(msg.token, msg.name).then(respond, e=>respond({ok:false, error:e?.message || '新建项目失败'}));
+  } else if (msg && typeof msg === 'object' && msg.type === 'todoistSaveConfig') {
+    handleTodoistSaveConfig(msg).then(respond, e=>respond({ok:false, error:e?.message || '保存连接配置失败'}));
+  } else if (msg && typeof msg === 'object' && msg.type === 'todoistDisconnect') {
+    handleTodoistDisconnect().then(respond, e=>respond({ok:false, error:e?.message || '断开连接失败'}));
   } else return;
   return true;
 });

@@ -17,6 +17,33 @@ let currentRules = [];
 let renderSeq = 0;
 let dialogState = { mode: 'add', editId: null, candidates: [], activeCandidate: 0 };
 let pendingImport = null;
+let todoistStatus = {
+  config: { transport: 'native', projectId: '', projectName: '课程作业' },
+  hasToken: false,
+  tokenHint: ''
+};
+let todoistDialogState = {
+  transport: 'native',
+  hasSavedToken: false,
+  tokenHint: '',
+  replacingToken: false,
+  verifiedToken: '',
+  projects: [],
+  selectedProjectId: '',
+  busy: false
+};
+
+function targetProjectName() {
+  if (todoistStatus.config.transport === 'direct') {
+    return todoistStatus.config.projectName || '目标项目';
+  }
+  return '课程作业';
+}
+
+function isTodoistDirectReady() {
+  return todoistStatus.config.transport !== 'direct' ||
+    (todoistStatus.hasToken && !!todoistStatus.config.projectId);
+}
 
 function allRawEntries() {
   const entries = [];
@@ -57,20 +84,49 @@ async function persistRules(nextRules, cleanupRule = null) {
   return res;
 }
 
+function renderTodoistHeader() {
+  const cfg = todoistStatus.config;
+  const badge = $('todoist-mode-badge');
+  if (cfg.transport === 'direct') {
+    if (todoistStatus.hasToken && cfg.projectId) {
+      $('todoist-heading').textContent = 'Todoist · ' + (cfg.projectName || '已选项目');
+      badge.textContent = 'API 直连 · 已连接';
+      badge.className = 'tag';
+    } else {
+      $('todoist-heading').textContent = 'Todoist';
+      badge.textContent = 'API 直连 · 未连接';
+      badge.className = 'tag tag-warn';
+    }
+  } else {
+    $('todoist-heading').textContent = 'Todoist · 课程作业';
+    badge.textContent = '本机程序 / TodoFly';
+    badge.className = 'tag';
+  }
+}
+
 function showPlan(todo, auto, running) {
+  renderTodoistHeader();
   const busy = todo?.busy && Date.now() - todo.busy < 180000;
   const pending = !!(running || busy);
-  const preview = todo?.mode === 'preview' && !!todo?.fingerprint;
+  const directReady = isTodoistDirectReady();
+  const preview = directReady && todo?.mode === 'preview' && !!todo?.fingerprint;
   $('refresh').disabled = pending;
-  $('preview').disabled = pending || !latest;
+  $('preview').disabled = pending || !latest || !directReady;
   $('sync').disabled = pending || !preview || !(todo.create + todo.update);
   $('auto').checked = !!auto;
-  $('auto').disabled = !auto && (pending || !todo?.fingerprint);
+  $('auto').disabled = !auto && (pending || !directReady || !todo?.fingerprint);
   $('plan').hidden = !todo?.rows?.length;
   $('rows').replaceChildren();
   const status = $('outcome');
   status.className = todo?.error || todo?.review ? 'warn' : '';
-  if (!todo) { status.textContent = auto ? '已开启自动同步' : '先预览本轮清单，可在预览后开启自动同步。'; return; }
+  if (!todo) {
+    if (!directReady) {
+      status.textContent = '尚未连接 Todoist，请点击右上角「连接方式」输入个人 API Token 并选择私人项目。';
+      return;
+    }
+    status.textContent = auto ? '已开启自动同步' : '先预览本轮清单，可在预览后开启自动同步。';
+    return;
+  }
   if (todo.busy || todo.error) {
     status.textContent = todo.error || (busy ? '正在连接 Todoist…' : '上次操作中断，请重新预览');
     return;
@@ -236,8 +292,9 @@ function updateDialogPreview() {
     : '当前清单暂无命中作业（保存后将对后续抓取生效）';
 
   if (dialogState.mode !== 'edit') {
+    const projectLabel = targetProjectName();
     $('rule-cleanup-hint').textContent = matched.length
-      ? '勾选后将检查这 ' + matched.length + ' 项作业在 Todoist「课程作业」中的未完成任务并删除，保留已完成任务与含 OJ 标识的任务。'
+      ? '勾选后将检查这 ' + matched.length + ' 项作业在 Todoist「' + projectLabel + '」中的未完成任务并删除，保留已完成任务与含 OJ 标识的任务。'
       : '当前清单无命中项；勾选后不会删除任何 Todoist 任务。';
   }
 
@@ -348,6 +405,14 @@ function openQuickIgnore(kind, item, site) {
 async function render() {
   const seq = ++renderSeq;
   const data = await chrome.storage.local.get(['started', 'report', 'rawReport', 'good', 'todo', 'dailySync', 'exclusionRules']);
+  if (seq !== renderSeq) return;
+
+  try {
+    const st = await chrome.runtime.sendMessage({ type: 'todoistGetStatus' });
+    if (st?.ok && st.config) {
+      todoistStatus = { config: st.config, hasToken: !!st.hasToken, tokenHint: st.tokenHint || '' };
+    }
+  } catch { /* Keep previous status on transient error. */ }
   if (seq !== renderSeq) return;
 
   let rules = data.exclusionRules;
@@ -616,6 +681,294 @@ $('import-replace').onclick = async () => {
     setRulesStatus('导入失败：' + e.message, true);
   } finally {
     pendingImport = null;
+  }
+};
+
+function setTodoistDialogStatus(text, warn = false) {
+  const el = $('todoist-dialog-status');
+  el.textContent = text || '';
+  el.className = warn ? 'warn' : 'muted';
+  el.hidden = !text;
+}
+
+function clearTodoistDialogSecret() {
+  todoistDialogState.verifiedToken = '';
+  $('todoist-token').value = '';
+}
+
+function renderTodoistProjectsSelect() {
+  const sel = $('todoist-project');
+  sel.replaceChildren();
+  const projects = todoistDialogState.projects;
+  if (!projects.length) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = todoistDialogState.hasSavedToken || todoistDialogState.verifiedToken
+      ? '暂无可用私人项目，可在下方新建'
+      : '请先验证 Token 加载项目';
+    sel.append(opt);
+    sel.value = '';
+    return;
+  }
+  for (const p of projects) {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = p.name;
+    sel.append(opt);
+  }
+  const hasSelected = projects.some(p => p.id === todoistDialogState.selectedProjectId);
+  if (!hasSelected) {
+    todoistDialogState.selectedProjectId = projects.find(p => p.name === '课程作业')?.id || projects[0].id;
+  }
+  sel.value = todoistDialogState.selectedProjectId;
+}
+
+function renderTodoistDialog() {
+  const s = todoistDialogState;
+  const isDirect = s.transport === 'direct';
+  for (const radio of document.querySelectorAll('input[name="todoist-transport"]')) {
+    radio.checked = radio.value === s.transport;
+    radio.disabled = s.busy;
+  }
+  $('todoist-direct-panel').hidden = !isDirect;
+  $('todoist-native-panel').hidden = isDirect;
+
+  const hasUsableToken = !!(s.verifiedToken || (s.hasSavedToken && !s.replacingToken));
+  $('todoist-saved-box').hidden = !s.hasSavedToken;
+  $('todoist-saved-label').textContent = s.tokenHint
+    ? '已在本机保存个人 API Token（' + s.tokenHint + '）'
+    : '已在本机保存个人 API Token';
+  $('todoist-token-box').hidden = s.hasSavedToken && !s.replacingToken;
+
+  $('todoist-replace-token').disabled = s.busy;
+  $('todoist-disconnect').disabled = s.busy;
+  $('todoist-token').disabled = s.busy;
+  $('todoist-verify').disabled = s.busy;
+  $('todoist-refresh-projects').disabled = s.busy || !hasUsableToken;
+  $('todoist-project').disabled = s.busy || !hasUsableToken || !s.projects.length;
+  $('todoist-new-project').disabled = s.busy || !hasUsableToken;
+  $('todoist-create-project').disabled = s.busy || !hasUsableToken;
+  $('todoist-cancel').disabled = s.busy;
+
+  renderTodoistProjectsSelect();
+  $('todoist-save').disabled = s.busy || (isDirect && (!hasUsableToken || !s.selectedProjectId));
+}
+
+async function loadTodoistProjects(explicitToken = '') {
+  todoistDialogState.busy = true;
+  setTodoistDialogStatus('正在连接 Todoist 并读取私人项目…');
+  renderTodoistDialog();
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: 'todoistFetchProjects',
+      token: explicitToken || todoistDialogState.verifiedToken || ''
+    });
+    if (!res?.ok) {
+      setTodoistDialogStatus(res?.error || '读取项目列表失败', true);
+      return false;
+    }
+    if (explicitToken) {
+      todoistDialogState.verifiedToken = explicitToken;
+      todoistDialogState.tokenHint = res.tokenHint || todoistDialogState.tokenHint;
+    }
+    todoistDialogState.projects = Array.isArray(res.projects) ? res.projects : [];
+    if (!todoistDialogState.projects.some(p => p.id === todoistDialogState.selectedProjectId)) {
+      todoistDialogState.selectedProjectId = res.defaultProjectId || '';
+    }
+    if (todoistDialogState.projects.length) {
+      setTodoistDialogStatus('验证成功，共加载 ' + todoistDialogState.projects.length + ' 个私人项目。');
+    } else {
+      setTodoistDialogStatus('验证成功，但当前账户下暂无可用私人项目，请先在下方新建。');
+    }
+    return true;
+  } catch {
+    setTodoistDialogStatus('连接 Todoist 失败，请稍后重试', true);
+    return false;
+  } finally {
+    todoistDialogState.busy = false;
+    renderTodoistDialog();
+  }
+}
+
+async function openTodoistDialog() {
+  try {
+    const st = await chrome.runtime.sendMessage({ type: 'todoistGetStatus' });
+    if (st?.ok && st.config) {
+      todoistStatus = { config: st.config, hasToken: !!st.hasToken, tokenHint: st.tokenHint || '' };
+    }
+  } catch { /* Fall back to cached status. */ }
+
+  todoistDialogState = {
+    transport: todoistStatus.config.transport,
+    hasSavedToken: todoistStatus.hasToken,
+    tokenHint: todoistStatus.tokenHint,
+    replacingToken: !todoistStatus.hasToken,
+    verifiedToken: '',
+    projects: todoistStatus.config.projectId && todoistStatus.config.projectName
+      ? [{ id: todoistStatus.config.projectId, name: todoistStatus.config.projectName }]
+      : [],
+    selectedProjectId: todoistStatus.config.projectId || '',
+    busy: false
+  };
+  $('todoist-token').value = '';
+  $('todoist-new-project').value = '';
+  setTodoistDialogStatus('');
+  renderTodoistDialog();
+  if (!$('todoist-dialog').open) $('todoist-dialog').showModal();
+  if (todoistDialogState.transport === 'direct' && todoistDialogState.hasSavedToken) {
+    await loadTodoistProjects();
+  }
+}
+
+$('todoist-connect').onclick = () => openTodoistDialog();
+
+for (const radio of document.querySelectorAll('input[name="todoist-transport"]')) {
+  radio.onchange = async () => {
+    todoistDialogState.transport = radio.value === 'direct' ? 'direct' : 'native';
+    setTodoistDialogStatus('');
+    renderTodoistDialog();
+    if (todoistDialogState.transport === 'direct' &&
+        todoistDialogState.hasSavedToken &&
+        !todoistDialogState.replacingToken &&
+        todoistDialogState.projects.length <= 1) {
+      await loadTodoistProjects();
+    }
+  };
+}
+
+$('todoist-replace-token').onclick = () => {
+  todoistDialogState.replacingToken = true;
+  todoistDialogState.verifiedToken = '';
+  $('todoist-token').value = '';
+  setTodoistDialogStatus('请输入新的个人 API Token 并点击「验证并加载项目」。');
+  renderTodoistDialog();
+  $('todoist-token').focus();
+};
+
+$('todoist-token').addEventListener('input', () => {
+  if (todoistDialogState.verifiedToken && $('todoist-token').value.trim() !== todoistDialogState.verifiedToken) {
+    todoistDialogState.verifiedToken = '';
+    renderTodoistDialog();
+  }
+});
+
+$('todoist-verify').onclick = async () => {
+  const token = $('todoist-token').value.trim();
+  if (!token) {
+    setTodoistDialogStatus('请先粘贴 Todoist 个人 API Token', true);
+    $('todoist-token').focus();
+    return;
+  }
+  await loadTodoistProjects(token);
+};
+
+$('todoist-refresh-projects').onclick = async () => {
+  await loadTodoistProjects();
+};
+
+$('todoist-project').onchange = () => {
+  todoistDialogState.selectedProjectId = $('todoist-project').value;
+  renderTodoistDialog();
+};
+
+$('todoist-create-project').onclick = async () => {
+  const name = $('todoist-new-project').value.trim();
+  if (!name) {
+    setTodoistDialogStatus('请先输入要新建的私人项目名称', true);
+    $('todoist-new-project').focus();
+    return;
+  }
+  todoistDialogState.busy = true;
+  setTodoistDialogStatus('正在创建私人项目「' + name + '」…');
+  renderTodoistDialog();
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: 'todoistCreateProject',
+      token: todoistDialogState.verifiedToken || '',
+      name
+    });
+    if (!res?.ok) {
+      setTodoistDialogStatus(res?.error || '新建项目失败', true);
+      return;
+    }
+    todoistDialogState.projects = Array.isArray(res.projects) ? res.projects : todoistDialogState.projects;
+    if (res.project?.id) todoistDialogState.selectedProjectId = res.project.id;
+    $('todoist-new-project').value = '';
+    setTodoistDialogStatus('已新建并选中私人项目「' + (res.project?.name || name) + '」。');
+  } catch {
+    setTodoistDialogStatus('新建项目失败，请稍后重试', true);
+  } finally {
+    todoistDialogState.busy = false;
+    renderTodoistDialog();
+  }
+};
+
+$('todoist-disconnect').onclick = async () => {
+  todoistDialogState.busy = true;
+  setTodoistDialogStatus('正在清除本机保存的 Token…');
+  renderTodoistDialog();
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'todoistDisconnect' });
+    if (!res?.ok) {
+      setTodoistDialogStatus(res?.error || '断开失败', true);
+      return;
+    }
+    todoistStatus = { config: res.config, hasToken: false, tokenHint: '' };
+    todoistDialogState.hasSavedToken = false;
+    todoistDialogState.tokenHint = '';
+    todoistDialogState.replacingToken = true;
+    todoistDialogState.verifiedToken = '';
+    todoistDialogState.projects = [];
+    todoistDialogState.selectedProjectId = '';
+    $('todoist-token').value = '';
+    setTodoistDialogStatus('已断开并清除本机保存的 Todoist API Token。');
+    await render();
+  } catch {
+    setTodoistDialogStatus('断开连接失败，请稍后重试', true);
+  } finally {
+    todoistDialogState.busy = false;
+    renderTodoistDialog();
+  }
+};
+
+$('todoist-cancel').onclick = () => {
+  clearTodoistDialogSecret();
+  $('todoist-dialog').close();
+};
+
+$('todoist-dialog').addEventListener('close', () => {
+  clearTodoistDialogSecret();
+});
+
+$('todoist-form').onsubmit = async ev => {
+  ev.preventDefault();
+  const s = todoistDialogState;
+  todoistDialogState.busy = true;
+  setTodoistDialogStatus(s.transport === 'direct' ? '正在核验所选私人项目并保存…' : '正在保存连接方式…');
+  renderTodoistDialog();
+  try {
+    const payload = s.transport === 'direct'
+      ? {
+          type: 'todoistSaveConfig',
+          transport: 'direct',
+          token: s.verifiedToken || '',
+          projectId: s.selectedProjectId
+        }
+      : { type: 'todoistSaveConfig', transport: 'native' };
+    const res = await chrome.runtime.sendMessage(payload);
+    if (!res?.ok) {
+      setTodoistDialogStatus(res?.error || '保存失败', true);
+      return;
+    }
+    todoistStatus = { config: res.config, hasToken: !!res.hasToken, tokenHint: res.tokenHint || '' };
+    clearTodoistDialogSecret();
+    await render();
+    $('todoist-dialog').close();
+  } catch {
+    setTodoistDialogStatus('保存失败，请稍后重试', true);
+  } finally {
+    todoistDialogState.busy = false;
+    renderTodoistDialog();
   }
 };
 

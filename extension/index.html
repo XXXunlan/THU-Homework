@@ -10,7 +10,13 @@
   <p id="time" role="status">正在读取本机结果…</p>
   <section id="sources"></section>
   <aside>
-    <strong>Todoist · 课程作业</strong>
+    <div class="todoist-head">
+      <div class="todoist-title">
+        <strong id="todoist-heading">Todoist · 课程作业</strong>
+        <span id="todoist-mode-badge" class="tag">本机程序 / TodoFly</span>
+      </div>
+      <button id="todoist-connect" type="button" class="btn-xs">连接方式</button>
+    </div>
     <p id="outcome" role="status">可先预览本轮清单。已完成的任务会保留。</p>
     <details id="plan" hidden><summary>逐项核对</summary><div id="rows"></div></details>
     <button id="preview" disabled>预览同步</button>
@@ -116,6 +122,80 @@
       <button type="button" id="import-replace" class="danger">覆盖现有规则</button>
     </div>
   </div>
+</dialog>
+
+<dialog id="todoist-dialog">
+  <form id="todoist-form" method="dialog">
+    <h2>Todoist 连接方式</h2>
+    <div class="mode-group">
+      <label class="mode-option">
+        <input type="radio" name="todoist-transport" value="direct">
+        <div>
+          <strong>直连 Todoist API（无需 TodoFly）</strong>
+          <small>输入个人 API Token，直接同步到你选定的私人项目，跨平台开箱即用。</small>
+        </div>
+      </label>
+      <label class="mode-option">
+        <input type="radio" name="todoist-transport" value="native">
+        <div>
+          <strong>Windows 本机程序（通过 TodoFly 授权）</strong>
+          <small>复用 TodoFly 的本机加密授权，同步到私人项目「课程作业」并支持 TodoFly 直达提交插件。</small>
+        </div>
+      </label>
+    </div>
+
+    <div id="todoist-direct-panel" hidden>
+      <div id="todoist-saved-box" class="token-saved" hidden>
+        <span id="todoist-saved-label">已保存个人 API Token</span>
+        <div class="toolbar">
+          <button type="button" id="todoist-replace-token" class="btn-xs">更换 Token</button>
+          <button type="button" id="todoist-disconnect" class="btn-xs danger">断开并清除</button>
+        </div>
+      </div>
+
+      <div id="todoist-token-box" class="field">
+        <div class="label-row">
+          <span>个人 API Token</span>
+          <a class="inline-link" href="https://app.todoist.com/app/settings/integrations/developer" target="_blank" rel="noreferrer">前往 Todoist 获取 Token ↗</a>
+        </div>
+        <div class="inline-field">
+          <input id="todoist-token" type="password" autocomplete="off" spellcheck="false" placeholder="粘贴 Todoist 个人 API Token">
+          <button type="button" id="todoist-verify">验证并加载项目</button>
+        </div>
+      </div>
+
+      <div id="todoist-project-box" class="field-grid">
+        <label class="field">
+          <span>目标私人项目（仅列出非共享、未归档项目）</span>
+          <div class="inline-field">
+            <select id="todoist-project" disabled>
+              <option value="">请先验证 Token 加载项目</option>
+            </select>
+            <button type="button" id="todoist-refresh-projects" disabled>刷新</button>
+          </div>
+        </label>
+        <div class="field">
+          <span>或新建一个私人项目</span>
+          <div class="inline-field">
+            <input id="todoist-new-project" type="text" maxlength="120" placeholder="例如：课程作业" disabled>
+            <button type="button" id="todoist-create-project" disabled>新建并选中</button>
+          </div>
+        </div>
+      </div>
+
+      <p class="muted">Token 仅保存在当前 Edge 配置的扩展私有存储中（普通网页不可读取），仅向官方 <code>api.todoist.com</code> 发送请求。</p>
+    </div>
+
+    <div id="todoist-native-panel" class="native-note" hidden>
+      <p>使用 Windows 本机同步程序时，请先在本机登录 TodoFly 并在仓库根目录运行 <code>.\native\install.ps1 -ProjectId '&lt;项目ID&gt;'</code>，随后在 Edge 允许扩展与本机应用通信。</p>
+    </div>
+
+    <p id="todoist-dialog-status" role="status" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" id="todoist-cancel">取消</button>
+      <button type="submit" id="todoist-save" class="primary">保存设置</button>
+    </div>
+  </form>
 </dialog>
 
 <script src="rules.js"></script>
