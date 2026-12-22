@@ -193,7 +193,17 @@ public sealed partial class ThuHomeworkPlugin : ITodoFlyPlugin
         string rowTooltip;
         string detailSubtitle;
 
-        if (site == "learn")
+        if (site == "oj")
+        {
+            if (!Regex.IsMatch(courseId ?? "", @"\A[1-9][0-9]{0,17}\z") ||
+                !Regex.IsMatch(entry?.SourceId ?? "", @"\A[1-9][0-9]{0,17}\z")) return null;
+            platformName = "OJ";
+            url = $"http://166.111.236.164:6080/tyche/#!html/Task.html&gid={courseId}&tid={entry!.SourceId}";
+            direct = true;
+            rowTooltip = "打开 Tyche OJ 作业题目列表";
+            detailSubtitle = "直达作业题目列表";
+        }
+        else if (site == "learn")
         {
             platformName = "网络学堂";
             if (courseId != null && submitId != null)
@@ -244,20 +254,20 @@ public sealed partial class ThuHomeworkPlugin : ITodoFlyPlugin
             }
         }
 
-        string accentLight = site == "learn" ? "7B3FA0" : "1D63D5";
-        string accentDark = site == "learn" ? "C79BF2" : "82B4FF";
+        string accentLight = site == "oj" ? "686E77" : site == "learn" ? "7B3FA0" : "1D63D5";
+        string accentDark = site == "oj" ? "CED2D8" : site == "learn" ? "C79BF2" : "82B4FF";
 
         _ = direct;
         return new TaskDecoration(
             HidePriority: task.Priority == TodoistP3,
             RowAction: new TaskAction(
-                Label: "去提交",
+                Label: site == "oj" ? "去 OJ" : "去提交",
                 Url: url,
                 Tooltip: rowTooltip,
                 AccentLight: accentLight,
                 AccentDark: accentDark),
             DetailAction: new TaskAction(
-                Label: $"前往{platformName}提交",
+                Label: site == "oj" ? "前往 OJ 做题" : $"前往{platformName}提交",
                 Url: url,
                 Tooltip: rowTooltip,
                 Subtitle: detailSubtitle,
@@ -315,18 +325,20 @@ public sealed partial class ThuHomeworkPlugin : ITodoFlyPlugin
         }
     }
 
-    static (string Site, string Key, string? CourseId)? ParseSyncMarker(string? details)
+    (string Site, string Key, string? CourseId)? ParseSyncMarker(string? details)
     {
         if (string.IsNullOrEmpty(details)) return null;
+        (string Site, string Key, string? CourseId)? fallback = null;
         foreach (var rawLine in details.Split('\n'))
         {
             var line = rawLine.Trim();
             if (!line.StartsWith(MarkerPrefix, StringComparison.Ordinal)) continue;
             var key = line[MarkerPrefix.Length..].Trim();
-            var parsed = ParseKey(key);
-            if (parsed != null) return parsed;
+            if (key.StartsWith("oj:", StringComparison.Ordinal) && byKey.TryGetValue(key, out var oj) &&
+                oj.Site == "oj" && key == "oj:" + oj.SourceId) return ("oj", key, oj.CourseId);
+            fallback ??= ParseKey(key);
         }
-        return null;
+        return fallback;
     }
 
     static (string Site, string Key, string? CourseId)? ParseKey(string key)
@@ -353,6 +365,7 @@ public sealed partial class ThuHomeworkPlugin : ITodoFlyPlugin
     {
         "learn" => "learn",
         "rain" => "rain",
+        "oj" => "oj",
         _ => null
     };
 

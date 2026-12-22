@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>TodoFly.Plugin.ThuHomework</AssemblyName>
-    <Version>1.0.0</Version>
+    <Version>1.2.0</Version>
     <Copyright>Copyright (c) 2026 Xunlan</Copyright>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <Description>THU-Homework adapter plugin for TodoFly</Description>

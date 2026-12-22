@@ -121,6 +121,13 @@ function createMockTodoist(initial = {}) {
       return jsonRes(created);
     }
 
+    if(method==='POST' && path.endsWith('/close')) {
+      const ix=state.open.findIndex(t=>path==='tasks/'+t.id+'/close');
+      if(ix<0) return jsonRes({},404);
+      state.posts++;
+      state.closed.push(...state.open.splice(ix,1));
+      return jsonRes(null,204);
+    }
     if (path.startsWith('tasks/')) {
       const tid = path.slice('tasks/'.length);
       const task = state.open.find(t => t.id === tid);
@@ -177,6 +184,50 @@ function existingTask(projectId, item, note, id) {
     due: null
   };
 }
+
+test('OJ 独立、学堂合并、全 AC、重复同步及异常保护',async()=>{
+  const {state,fetchImpl}=createMockTodoist();
+  const at=Date.now(),course='程序设计基础',due='2028-01-01T23:59:00+08:00';
+  const wl={...learnItem('10','第十次作业',due),course,ojKey:'oj:20',ojCourseId:'44'};
+  const item={course,courseId:'44',sourceId:'21',key:'oj:21',title:'大作业检验',due};
+  const ac={...item,title:'作业十',sourceId:'20',key:'oj:20',passed:2,total:2,wlKey:wl.key};
+  const oj={at,status:'ok',items:[item],completed:[]};
+  const learn={status:'ok',items:[wl]};
+  const run=(mode='auto',proof)=>T.runSync(VALID_TOKEN,'p1',{at,results:{oj,learn}},mode,proof,{fetchImpl});
+  const old=existingTask('p1',wl,'保留','old');
+  state.open.push(old);
+  assert.equal((await run()).verified,2);
+  assert.match(old.description,/保留\n同步标识：oj:20$/);
+  assert.equal(state.open[1].due.datetime,'2028-01-01T15:59:00Z');
+  assert.equal(state.open[1].priority,2);
+  assert.equal((await run()).same,2);
+  learn.items=[];oj.completed=[ac];
+  for(const patch of [{cached:true},{at:at-3600001},{status:'partial'}]) {
+    Object.assign(oj,patch);
+    assert.equal((await run()).close,0);
+    Object.assign(oj,{cached:false,at,status:'ok'});
+  }
+  old.due.is_recurring=true;
+  assert.equal((await run()).review,1);
+  old.due.is_recurring=false;
+  const plan=await run('preview');
+  assert.equal(plan.close,1);
+  assert.equal(state.closed.length,0);
+  state.open.push({...old,id:'dup'});
+  await assert.rejects(run('sync',plan.fingerprint),/预览/);
+  state.open.pop();
+  assert.equal((await run('sync',plan.fingerprint)).verified,1);
+  assert.equal(state.closed[0].id,'old');
+  assert.equal((await run()).close,0);
+  assert.equal(state.posts,3);
+  state.closed=[];
+  delete ac.wlKey;
+  old.description='手动添加';
+  state.open.push(old);
+  assert.equal((await run()).close,0);
+  old.description='同步标识：wl:10';
+  assert.equal((await run()).close,1);
+});
 
 test('Token 校验、掩码与脱敏错误处理', async () => {
   assert.throws(() => T.validateToken(''), /个人 API Token/);
@@ -285,7 +336,7 @@ test('直连 Todoist 完整同步：80天分段已完成、去重、任意私人
   learn.status = 'error';
   await assert.rejects(
     () => T.runSync(VALID_TOKEN, projectId, report, 'auto', null, { fetchImpl, now: () => nowMs }),
-    /两个平台/
+    /所有平台/
   );
 
   // 雨课堂同 key 冲突跳过，单条回读不一致报错

@@ -113,7 +113,7 @@ function showPlan(todo, auto, running) {
   const preview = directReady && todo?.mode === 'preview' && !!todo?.fingerprint;
   $('refresh').disabled = pending;
   $('preview').disabled = pending || !latest || !directReady;
-  $('sync').disabled = pending || !preview || !(todo.create + todo.update);
+  $('sync').disabled = pending || !preview || !(todo.create + todo.update + (todo.close||0));
   $('auto').checked = !!auto;
   $('auto').disabled = !auto && (pending || !directReady || !todo?.fingerprint);
   $('plan').hidden = !todo?.rows?.length;
@@ -134,9 +134,9 @@ function showPlan(todo, auto, running) {
   }
   status.textContent = (preview ? '预览' : '已核验 ' + todo.verified + ' 项写入') +
     ' · 新增 ' + todo.create + ' · 更新 ' + todo.update + ' · 一致 ' + todo.same +
-    ' · 已完成 ' + todo.completed + ' · 待核对 ' + todo.review +
+    ' · 全 AC 标记完成 ' + (todo.close||0) + ' · 已完成 ' + todo.completed + ' · 待核对 ' + todo.review +
     (todo.skipped.length ? ' · 跳过 ' + todo.skipped.join('、') : '');
-  const actions = { create: '新增', update: '更新', same: '一致', completed: '已完成', review: '有重名或冲突，跳过' };
+  const actions = { create: '新增', update: '更新', close: '全 AC，标记完成', same: '一致', completed: '已完成', review: '有重名或冲突，跳过' };
   for (const row of todo.rows) {
     const fields = Object.keys(row.changes ?? {}).map(k => ({
       priority: 'P3', description: '备注', due_date: '日期', due_datetime: '时间'
@@ -295,7 +295,7 @@ function updateDialogPreview() {
   if (dialogState.mode !== 'edit') {
     const projectLabel = targetProjectName();
     const eligible=matched.filter(x=>x.site!=='oj').length;
-    $('rule-cleanup-hint').textContent = draft.platform==='oj' ? 'OJ 独立作业仅在本机展示，无需清理云端任务。' : eligible
+    $('rule-cleanup-hint').textContent = draft.platform==='oj' ? '排除后停止同步，保留 Todoist 中已有的 OJ 任务。' : eligible
       ? '勾选后将检查这 ' + eligible + ' 项作业在 Todoist「' + projectLabel + '」中的未完成任务并删除，保留已完成任务与含 OJ 标识的任务。'
       : '当前清单无命中项；勾选后不会删除任何 Todoist 任务。';
   }
@@ -428,7 +428,7 @@ function renderOJ(raw,projected) {
       (x.complete?'':' · 未通过 '+x.problems.filter(p=>!p.ac).map(p=>p.title).join('、')));
   }
   for(const title of raw.skipped) add(details,'p',title+' · 已排除','muted');
-  if(projected?.items?.length) add(root,'p','仅在 OJ 发布的作业显示在本机清单中，暂不单独写入 Todoist。','muted');
+  add(root,'p','周六常规刷新和 TodoFly 手动刷新都会检查 OJ。同步时，已核实全 AC 的对应任务会自动完成。','muted');
 }
 $('oj-open').onclick=async()=>{
   const cfg=await chrome.runtime.sendMessage({type:'ojStatus'});

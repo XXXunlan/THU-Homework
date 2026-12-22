@@ -187,18 +187,25 @@ test('Native Messaging 桥接收到 refresh 后执行抓取同步并回传完成
   `, context);
 
   assert.deepEqual(JSON.parse(JSON.stringify(portSent[0])), { mode: 'bridge' });
+  vm.runInContext(readFileSync(new URL('../extension/tyche-service.js',import.meta.url),'utf8'),context);
+  store.tycheConfig={outer:'demo',weekly:true};
+  vm.runInContext("fetchOJ=async()=>({status:'ok',at:Date.now(),items:[{title:'OJ 练习',key:'oj:1'}],completed:[]})",context);
   onPortMessage({ type: 'ready' });
   onPortMessage({ type: 'refresh', id: 'bridge-req-1' });
 
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal(nativeSyncCalls.length, 1);
   assert.equal(nativeSyncCalls[0].mode, 'auto');
+  assert.equal(nativeSyncCalls[0].report.results.oj.items[0].key,'oj:1');
   assert.deepEqual(JSON.parse(JSON.stringify(portSent.at(-1))), {
     mode: 'bridge_done',
     id: 'bridge-req-1',
     ok: true,
     synced: true,
-    items: 2,
+    items: 3,
     error: null
   });
+  await context.run();
+  assert.equal(store.report.results.oj.cached,true);
+  assert.equal(nativeSyncCalls.at(-1).report.results.oj,undefined);
 });

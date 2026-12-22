@@ -66,9 +66,9 @@ globalThis.Tyche = (() => {
     const source=raw.results.oj;
     if(!source) return ExclusionRules.applyRulesToReport(raw,rules);
     const input=raw.results.learn?.items??[];
-    const complete=source.completed??[];
+    const complete=source.status==='ok'?source.completed??[]:[];
     const pending=source.items??[];
-    const all=[...complete,...pending];
+    const all=source.status==='ok'?[...complete,...pending]:[];
     const merged=new Set();
     const verified=[];
     const learn=[];
@@ -80,12 +80,19 @@ globalThis.Tyche = (() => {
       }
       const oj=found[0];
       if(oj.complete) verified.push({...item,ojKey:oj.key});
+      else if(ExclusionRules.findMatchingRule(oj,'oj',rules)) continue;
       else {
         merged.add(oj.key);
-        learn.push({...item,ojKey:oj.key,ojUrl:oj.url,passed:oj.passed,problems:oj.problems});
+        learn.push({...item,due:oj.due||item.due,ojKey:oj.key,ojCourseId:oj.courseId,
+          ojUrl:oj.url,passed:oj.passed,problems:oj.problems});
       }
     }
-    const results={...raw.results,oj:{...source,items:pending.filter(x=>!merged.has(x.key)),verified}};
+    const eligible=complete.filter(oj=>{
+      const wl=verified.find(item=>item.ojKey===oj.key);
+      return !oj.practice && !ExclusionRules.findMatchingRule(oj,'oj',rules) &&
+        !(wl && ExclusionRules.findMatchingRule(wl,'learn',rules));
+    }).map(oj=>oj.key);
+    const results={...raw.results,oj:{...source,items:pending.filter(x=>!merged.has(x.key)),verified,eligible}};
     if(results.learn) results.learn={...results.learn,items:learn};
     return ExclusionRules.applyRulesToReport({...raw,results},rules);
   }

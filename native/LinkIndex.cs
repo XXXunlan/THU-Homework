@@ -70,12 +70,23 @@ static class LinkIndex {
         var store = Load();
         int touched = 0;
 
-        foreach (string site in new[] { "learn", "rain" }) {
+        Report.Source oj;
+        bool fresh=report.results.TryGetValue("oj",out oj) && oj!=null && oj.Fresh();
+        foreach (string site in new[] { "learn", "rain", "oj" }) {
+            if(site=="oj" && !fresh) continue;
             Report.Source source;
             if (!report.results.TryGetValue(site, out source) || source == null || source.status != "ok" || source.items == null)
                 continue;
-            foreach (var item in source.items) {
-                item.Validate(site == "learn");
+            var entries=source.items.AsEnumerable();
+            if(site=="oj") entries=entries.Concat(source.CompletedItems());
+            foreach (var item in entries) {
+                if(item.ojKey!=null && !fresh) continue;
+                item.Validate(site,site=="oj" && item.total>0);
+                if(item.ojKey!=null) {
+                    store.byKey[item.ojKey]=new Entry {site="oj", courseId=item.ojCourseId,
+                        sourceId=item.ojKey.Substring(3),updatedAt=now};
+                    touched++;
+                }
                 Entry prior;
                 string submitId = String.IsNullOrEmpty(item.submitId) ? null : item.submitId;
                 if (submitId == null && store.byKey.TryGetValue(item.key, out prior) &&

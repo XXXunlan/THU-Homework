@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -17,7 +18,8 @@ class SyncError : Exception {
 class RemoteTask {
     public string id, project_id, content, description;
     public int priority;
-    public bool is_deleted;
+    public bool is_deleted, @checked;
+    public string completed_at;
     public Due due;
     public class Due {
         public string date, datetime, timezone;
@@ -29,6 +31,7 @@ interface ITasks {
     string Project {get;}
     List<RemoteTask> List(bool completed);
     RemoteTask Write(string id, Fields fields);
+    void Close(RemoteTask original);
     void Delete(string id);
 }
 
@@ -131,6 +134,18 @@ sealed class Todoist : IDisposable, ITasks {
         if(task==null || !Regex.IsMatch(task.id,@"^[a-zA-Z0-9]+$") || (id!=null && task.id!=id))
             throw new SyncError("写入返回的任务编号异常");
         return Request<RemoteTask>("tasks/"+task.id);
+    }
+    public void Close(RemoteTask original) {
+        var path="tasks/"+original.id;
+        var task=Request<RemoteTask>(path);
+        if(task==null || task.id!=original.id || task.project_id!=Project || task.is_deleted || task.@checked || task.completed_at!=null ||
+           task.description!=original.description || task.content!=original.content ||
+           (task.due!=null && task.due.is_recurring) || json.Serialize(task.due)!=json.Serialize(original.due))
+            throw new SyncError("待完成任务已变化");
+        using(var response=client.PostAsync(path+"/close",null).GetAwaiter().GetResult()) {
+            if(!response.IsSuccessStatusCode) throw new SyncError("完成任务失败，HTTP "+(int)response.StatusCode);
+        }
+        if(!List(true).Any(t=>t.id==original.id)) throw new SyncError("完成后未在已完成列表中找到任务");
     }
     public void Delete(string id) {
         if(id==null || !Regex.IsMatch(id,@"^[a-zA-Z0-9]+$"))

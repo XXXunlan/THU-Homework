@@ -112,6 +112,12 @@ test('全新 Edge 配置保存 OJ 设置、恢复登录、逐题核对、课程�
   assert.equal(oj.items[0].due,'2026-01-31T23:59:00+08:00');
   assert.equal(oj.items[0].passed,1);
   assert.equal(oj.verified.length,1);
+  const packed=await sw.evaluate(async()=>compact((await chrome.storage.local.get('report')).report));
+  assert.equal(packed.results.oj.completed.length,1);
+  assert.equal(packed.results.oj.completed[0].wlKey,oj.verified[0].key);
+  assert.equal(packed.results.learn.items[0].ojCourseId,oj.gid);
+  assert.equal(packed.results.oj.items.length,1);
+  assert.doesNotMatch(JSON.stringify(packed),/problems|ojUrl|fixture|student-x/);
   assert.deepEqual(report.results.learn.items.map(x=>x.title),['作业二','大作业']);
   assert.equal(report.results.learn.items[0].passed,1);
   assert.doesNotMatch(JSON.stringify(report),/fixture|student-x|test-challenge/);

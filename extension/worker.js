@@ -70,9 +70,28 @@ function packItems(items) {
 
 function compact(report) {
   const results={};
+  const oj=report.results.oj;
   for(const [site,{status,items}] of Object.entries(report.results)) {
-    if(site==='oj') continue;
-    results[site]={status,items:packItems(items)};
+    if(site==='oj') {
+      if(oj.cached) continue;
+      const completed=[];
+      for(const item of oj.completed??[]) {
+        const p=item.problems;
+        if(!oj.eligible?.includes(item.key) || item.complete!==true || !p?.length ||
+            p.length!==item.passed || !p.every(x=>x.id && x.ac===true) ||
+            new Set(p.map(x=>x.id)).size!==p.length) continue;
+        const wl=oj.verified?.find(x=>x.ojKey===item.key);
+        completed.push({...packItems([item])[0],wlKey:wl?.key,passed:item.passed,total:p.length});
+      }
+      results.oj={status,at:oj.at,items:packItems(items),completed};
+    } else {
+      // Cached matches remain visible, but only a fresh OJ read can change them.
+      const included=items?.filter(x=>!x.ojKey || (oj?.status==='ok' && !oj.cached && x.ojCourseId));
+      results[site]={status,items:packItems(included)?.map((x,i)=>{
+        const {ojKey,ojCourseId}=included[i];
+        return ojKey?{...x,ojKey,ojCourseId}:x;
+      })};
+    }
   }
   return {at:report.at,results};
 }
@@ -364,7 +383,7 @@ async function changeOJ(msg) {
   checkingOJ=operation().finally(()=>{checkingOJ=null;});
   return checkingOJ;
 }
-async function execute() {
+async function execute(forceOJ=false) {
   const start = Date.now();
   const {goodRaw={}, good={}} = await chrome.storage.local.get(['goodRaw','good']);
   await chrome.storage.local.set({started:start});
@@ -373,7 +392,8 @@ async function execute() {
   try {
     const rawResults = {};
     const previous=(await chrome.storage.local.get('rawReport')).rawReport?.results?.oj;
-    const due=typeof Tyche!=='undefined' && Tyche.isSaturday(start) && (await Tyche.settings()).weekly;
+    const cfg=typeof Tyche!=='undefined' && await Tyche.settings();
+    const due=cfg && (forceOJ ? !!cfg.outer : Tyche.isSaturday(start) && cfg.weekly);
     if(previous && !due) rawResults.oj={...previous,cached:true};
     await Promise.all([...Object.keys(sites),...(due?['oj']:[])].map(async site=>{
       if(site==='oj') {rawResults.oj=await fetchOJ();return;}
@@ -390,7 +410,7 @@ async function execute() {
     const filteredGood = ExclusionRules.applyRulesToGood(goodRaw, rules);
     await chrome.storage.local.set({rawReport, report, goodRaw, good:filteredGood, started:null, todo:null});
     await updateBadge(report, null);
-    const hasItems = Object.values(report.results).some(x=>x.status==='ok' && x.items?.length);
+    const hasItems = Object.values(report.results).some(x=>x.status==='ok' && (x.items?.length || x.eligible?.length));
     const { config } = await getTodoistState();
     if((await chrome.storage.local.get('dailySync')).dailySync) {
       await todoist('auto',report);
@@ -461,17 +481,19 @@ function connectBridge(reset = false) {
 
 async function handleBridgeRefresh(port, id) {
   try {
-    await run();
+    await run(true);
     const { report, todo, dailySync } = await chrome.storage.local.get(['report', 'todo', 'dailySync']);
     const results = report?.results || {};
     const learnOk = results.learn?.status === 'ok';
     const rainOk = results.rain?.status === 'ok';
-    const ok = learnOk && rainOk && !todo?.error;
+    const ojOk = !results.oj || results.oj.cached || results.oj.status==='ok';
+    const ok = learnOk && rainOk && ojOk && !todo?.error;
     let error = null;
     if (todo?.error) error = todo.error;
     else if (!learnOk && !rainOk) error = '双平台均未能读取，请在 Edge 检查登录';
     else if (!learnOk) error = '网络学堂读取未完整，请在 Edge 查看';
     else if (!rainOk) error = '雨课堂读取未完整，请在 Edge 查看';
+    else if (!ojOk) error = 'OJ 读取未完整，请在 Edge 检查登录或校内网络';
     const items = Object.values(results).reduce((n, x) => n + (x?.items?.length || 0), 0);
     try {
       port.postMessage({ mode: 'bridge_done', id, ok, synced: !!dailySync, items, error });
@@ -483,8 +505,14 @@ async function handleBridgeRefresh(port, id) {
   }
 }
 
-function run() {
-  return running ??= Promise.allSettled([syncing,checkingOJ]).then(execute).finally(()=>{running=null});
+let runningWithOJ=false;
+function run(forceOJ=false) {
+  if(running) {
+    if(forceOJ && !runningWithOJ) return running.then(()=>run(true));
+    return running;
+  }
+  runningWithOJ=forceOJ;
+  return running=Promise.allSettled([syncing,checkingOJ]).then(()=>execute(forceOJ)).finally(()=>{running=null});
 }
 async function schedule(first=false) {
   await chrome.storage.local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});

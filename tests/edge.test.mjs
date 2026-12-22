@@ -15,8 +15,8 @@ test('Edge MV3 真实后台任务、模拟两个站点、部分失败与缓存',
   await fs.cp('extension',extension,fixtureCopy);
   const worker = path.join(extension,'worker.js');
   // Wait until the network fixtures are installed before creating any tabs.
-  await fs.writeFile(worker,(await fs.readFile(worker,'utf8')).replace('async function execute() {',
-    'async function execute() { while (!globalThis.fixturesReady) await sleep(100);')
+  await fs.writeFile(worker,(await fs.readFile(worker,'utf8')).replace('async function execute(forceOJ=false) {',
+    'async function execute(forceOJ=false) { while (!globalThis.fixturesReady) await sleep(100);')
     // Edge opens extension-created tabs before Playwright attaches its routes.
     .replace('url:sites[site]});', 'url:"about:blank"}); await sleep(300); await chrome.tabs.update(tab.id,{url:sites[site]});'));
   const ctx=await chromium.launchPersistentContext('',{channel:'msedge',headless:true,
@@ -154,7 +154,7 @@ test('排除规则管理、快捷忽略同系列/单项/整课、折叠展示、
   await fs.cp('extension', extension, fixtureCopy);
   const worker = path.join(extension, 'worker.js');
   await fs.writeFile(worker, (await fs.readFile(worker, 'utf8'))
-    .replace('async function execute() {', 'async function execute() { while (!globalThis.fixturesReady) await sleep(100);')
+    .replace('async function execute(forceOJ=false) {', 'async function execute(forceOJ=false) { while (!globalThis.fixturesReady) await sleep(100);')
     .replace('url:sites[site]});', 'url:"about:blank"}); await sleep(300); await chrome.tabs.update(tab.id,{url:sites[site]});'));
 
   const ctx = await chromium.launchPersistentContext('', {
@@ -362,7 +362,7 @@ test('直连 Todoist API 模式：验证 Token、私人项目新建与选择、�
   await fs.cp('extension', extension, fixtureCopy);
   const worker = path.join(extension, 'worker.js');
   await fs.writeFile(worker, (await fs.readFile(worker, 'utf8'))
-    .replace('async function execute() {', 'async function execute() { while (!globalThis.fixturesReady) await sleep(100);')
+    .replace('async function execute(forceOJ=false) {', 'async function execute(forceOJ=false) { while (!globalThis.fixturesReady) await sleep(100);')
     .replace('url:sites[site]});', 'url:"about:blank"}); await sleep(300); await chrome.tabs.update(tab.id,{url:sites[site]});'));
 
   const ctx = await chromium.launchPersistentContext('', {

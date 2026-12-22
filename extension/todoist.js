@@ -77,14 +77,20 @@
     throw new SyncError('作业截止格式异常');
   }
 
-  function validateItem(item, learn) {
+  function validateItem(item, learn, closing=false) {
     if (!item || typeof item !== 'object') throw new SyncError('作业名称或来源标识异常，请重新抓取');
     const course = typeof item.course === 'string' ? item.course : '';
     const title = typeof item.title === 'string' ? item.title : '';
     const courseId = item.courseId == null ? '' : String(item.courseId);
     const sourceId = item.sourceId == null ? '' : String(item.sourceId);
     const submitId = item.submitId == null ? '' : String(item.submitId);
-    const expected = learn ? 'wl:' + sourceId : 'yk:' + courseId + ':' + title;
+    const oj = learn === 'oj';
+    const expected = oj ? 'oj:' + sourceId : learn ? 'wl:' + sourceId : 'yk:' + courseId + ':' + title;
+    if ((oj && !/^[1-9]\d*:[1-9]\d*$/.test(courseId+':'+sourceId)) ||
+        (item.ojKey!=null && (learn!==true || course!=='程序设计基础' || !/^[1-9]\d*:oj:[1-9]\d*$/.test(item.ojCourseId+':'+item.ojKey))) ||
+        (item.wlKey!=null && (!closing || course!=='程序设计基础' || !/^wl:[\w-]+$/.test(item.wlKey)))) {
+      throw new SyncError('OJ 来源标识异常');
+    }
     const name = course + '｜' + title;
     if (item.key !== expected ||
         !SAFE_SEGMENT_RE.test(courseId) ||
@@ -103,6 +109,9 @@
       sourceId,
       submitId: submitId || null,
       key: item.key,
+      keys: [item.key,item.ojKey,item.wlKey].filter(Boolean),
+      linked: oj || !!item.ojKey,
+      closing,
       due: item.due ?? null,
       name,
       deadline: item.due == null ? '未注明' : item.due.slice(0, Math.min(16, item.due.length)).replace('T', ' ')
@@ -413,11 +422,47 @@
     throw new SyncError('删除后回读仍存在');
   }
 
+  function identity(name) {
+    return normalizeName(name).replace(/^程序设计基础\|第(.+)次作业$/, '程序设计基础|作业$1');
+  }
+
+  function markers(t) {
+    return String(t.description??'').split('\n').map(s=>s.trim()).filter(s=>s.startsWith('同步标识：'));
+  }
+
+  function matches(t,item) {
+    if (item.keys.some(k=>isMarked(t,k))) return true;
+    if (!item.key.startsWith('oj:') || item.keys.length!==1 || item.course!=='程序设计基础' ||
+        !item.due || identity(t.content)!==identity(item.name) || taskDeadline(t)!==item.deadline) return false;
+    const lines=markers(t);
+    return lines.length===1 && /^同步标识：wl:[\w-]+$/.test(lines[0]);
+  }
+
+  function conflict(t,item) {
+    if (!item.linked) return false;
+    const lines=markers(t);
+    return lines.filter(s=>s.startsWith('同步标识：wl:')).length>1 ||
+      lines.some(s=>!item.keys.some(k=>s==='同步标识：'+k) &&
+        !(item.keys.length===1 && item.key.startsWith('oj:') && /^同步标识：wl:[\w-]+$/.test(s)));
+  }
+
+  async function closeTask(token, original, pid, createdAtMs, opts) {
+    const path='tasks/'+original.id;
+    const {data:t}=await apiRequest(token,path,opts);
+    if (!t || t.id!==original.id || t.project_id!==pid || t.is_deleted || t.checked || t.completed_at ||
+        t.description!==original.description || t.content!==original.content || t.due?.is_recurring ||
+        taskDeadline(t)!==taskDeadline(original)) throw new SyncError('待完成任务已变化');
+    await apiRequest(token,path+'/close',{...opts,method:'POST',expectEmpty:true,stage:'完成任务'});
+    const done=await listTasks(token,pid,true,createdAtMs,opts);
+    if (!done.some(x=>x.id===original.id)) throw new SyncError('完成后未在已完成列表中找到任务');
+  }
+
   function planItem(plan, projectId, item, collision, active, done) {
+    const open = active.filter(x => matches(x,item));
+    if (item.closing && !open.length) return;
     const row = { name: item.name, deadline: item.deadline, action: 'review', changes: null, id: null };
     plan.rows.push(row);
-    const open = active.filter(x => isMarked(x, item.key));
-    const closed = done.some(x => isMarked(x, item.key));
+    const closed = done.some(x => matches(x,item));
     if (collision || open.length > 1 || (closed && open.length > 0)) {
       plan.review++;
       return;
@@ -429,33 +474,39 @@
     }
     const patch = {};
     if (open.length === 0) {
-      const normalized = normalizeName(item.name);
-      if (active.concat(done).some(t => normalizeName(t.content) === normalized)) {
+      const normalized = identity(item.name);
+      if (active.concat(done).some(t => identity(t.content) === normalized)) {
         plan.review++;
         return;
       }
       patch.content = item.name;
       patch.project_id = projectId;
       patch.priority = P3;
-      patch.description = '来源：' + (item.key.startsWith('wl:') ? '网络学堂' : '雨课堂') +
-        '\n' + DATE_LABEL + item.deadline + '\n同步标识：' + item.key;
+      patch.description = '来源：' + (item.key.startsWith('oj:') ? 'Tyche OJ' : item.key.startsWith('wl:') ? '网络学堂' : '雨课堂') +
+        '\n' + DATE_LABEL + item.deadline + item.keys.map(k=>'\n同步标识：'+k).join('');
       setDue(patch, item);
       plan.create++;
       row.action = 'create';
     } else {
       const task = open[0];
-      if (task.due && task.due.is_recurring) {
+      if (task.due?.is_recurring || conflict(task,item)) {
         plan.review++;
         return;
       }
       row.id = task.id;
+      if (item.closing) {
+        row.action='close';
+        plan.close++;
+        return;
+      }
       if (task.priority !== P3) patch.priority = P3;
+      let desc = String(task.description ?? '');
       if (item.due != null) {
         if (taskDeadline(task) !== item.deadline) setDue(patch, item);
-        const origDesc = String(task.description ?? '');
-        const desc = origDesc.replace(DATE_LINE, DATE_LABEL + item.deadline);
-        if (desc !== origDesc) patch.description = desc;
+        desc = desc.replace(DATE_LINE, DATE_LABEL + item.deadline);
       }
+      for(const key of item.keys) if(!isMarked(task,key)) desc+='\n同步标识：'+key;
+      if(desc!==task.description) patch.description=desc;
       if (Object.keys(patch).length === 0) {
         row.action = 'same';
         plan.same++;
@@ -496,6 +547,7 @@
       fingerprint: null,
       create: 0,
       update: 0,
+      close: 0,
       same: 0,
       completed: 0,
       review: 0,
@@ -507,17 +559,28 @@
     };
 
     const items = [];
-    for (const site of ['learn', 'rain']) {
+    const oj=report.results.oj;
+    const fresh=oj?.status==='ok' && !oj.cached && Array.isArray(oj.items) &&
+      now-oj.at>=-60000 && now-oj.at<=3600000;
+    let any=false;
+    for (const site of ['learn', 'rain', 'oj']) {
       const source = report.results[site];
-      if (!source || source.status !== 'ok' || !Array.isArray(source.items)) {
-        plan.skipped.push(site === 'learn' ? '网络学堂' : '雨课堂');
+      if(site==='oj' && !oj) continue;
+      if (!source || source.status !== 'ok' || !Array.isArray(source.items) || (site==='oj' && !fresh)) {
+        plan.skipped.push(site==='oj' ? 'OJ' : site === 'learn' ? '网络学堂' : '雨课堂');
         continue;
       }
+      any=true;
       for (const rawItem of source.items) {
-        items.push(validateItem(rawItem, site === 'learn'));
+        if(rawItem.ojKey && !fresh) continue;
+        items.push(validateItem(rawItem, site==='oj'?'oj':site === 'learn'));
       }
     }
-    if (plan.skipped.length === 2) throw new SyncError('两个平台都未完整读取，未同步');
+    if(!any) throw new SyncError('所有平台都未完整读取，未同步');
+    if(fresh) for(const item of oj.completed??[]) {
+      if(Number.isInteger(item.total) && item.total>0 && item.passed===item.total)
+        items.push(validateItem(item,'oj',true));
+    }
 
     const project = await checkProject(safeToken, pid, opts);
     plan.projectId = project.id;
@@ -527,16 +590,16 @@
     const done = await listTasks(safeToken, pid, true, project.createdAtMs, opts);
 
     for (const x of items) {
-      const collision = items.some(y => y !== x && (y.key === x.key || normalizeName(x.name) === normalizeName(y.name)));
+      const collision = items.some(y => y !== x && (y.keys.some(k=>x.keys.includes(k)) || identity(x.name)===identity(y.name)));
       planItem(plan, pid, x, collision, active, done);
     }
 
-    for (const row of plan.rows.filter(r => r.action === 'update')) {
+    for (const row of plan.rows.filter(r => r.action === 'update' || r.action==='close')) {
       if (plan.rows.filter(r => r.id === row.id).length > 1) {
+        plan[row.action]--;
         row.action = 'review';
         row.changes = null;
         plan.review++;
-        plan.update--;
       }
     }
 
@@ -553,8 +616,13 @@
       throw new SyncError('同步清单已变化，请重新预览');
     }
 
-    for (const row of plan.rows.filter(r => r.changes != null)) {
+    for (const row of plan.rows.filter(r => r.changes != null || r.action==='close')) {
       try {
+        if(row.action==='close') {
+          await closeTask(safeToken,active.find(x=>x.id===row.id),pid,project.createdAtMs,opts);
+          plan.verified++;
+          continue;
+        }
         const task = await writeTask(safeToken, row.id, row.changes, opts);
         if (!isVerified(task, row, pid)) throw new SyncError('写入后回读不一致');
         plan.verified++;

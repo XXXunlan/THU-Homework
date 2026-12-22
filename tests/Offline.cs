@@ -39,6 +39,12 @@ class Offline : HttpMessageHandler {
         }
         if(request.Method==HttpMethod.Post) {
             posts++;
+            if(path.EndsWith("/close")) {
+                task=open.Single(t=>path=="tasks/"+t.id+"/close");
+                open.Remove(task);
+                closed.Add(task);
+                return new HttpResponseMessage(System.Net.HttpStatusCode.NoContent);
+            }
             var body=Json.Deserialize<Fields>(await request.Content.ReadAsStringAsync());
             if(path=="tasks") {
                 task=new RemoteTask{id="new"+posts,project_id=(string)body["project_id"],content=(string)body["content"]};
@@ -125,7 +131,7 @@ class Offline : HttpMessageHandler {
             previous.due.date="2028-02-01T11:36:00";
             Check(Sync.Run(api,report,"auto",null).same==4 && fixture.posts==4,"idempotent");
             learn.status="error";
-            Reject(()=>Sync.Run(api,report,"auto",null),"两个平台");
+            Reject(()=>Sync.Run(api,report,"auto",null),"所有平台");
             rain.status="ok";
             var one=new Item{course="示例",courseId="2",title="题",sourceId="a",submitId="leaf_a",key="yk:2:题"};
             var two=new Item{course="示例",courseId="2",title="题",sourceId="b",key="yk:2:题"};
@@ -199,5 +205,51 @@ class Offline : HttpMessageHandler {
             fixture.deleteSticky=false;
         }
         Reject(()=>new Todoist("demo",new Offline{shared=true}),"私有");
+        TestOJ(tempIndex);
+    }
+    static void TestOJ(string tempIndex) {
+        var wl=Learn("作业二","2028-02-01");
+        wl.course="程序设计基础";wl.ojKey="oj:201";wl.ojCourseId="44";
+        var pending=new Item{course=wl.course,courseId="44",key="oj:202",sourceId="202",title="大作业检验",due="2028-02-01T23:59:00+08:00"};
+        var ac=new Item{course=wl.course,courseId="44",key="oj:201",sourceId="201",title=wl.title,wlKey=wl.key,passed=4,total=4};
+        var fixture=new Offline();
+        var old=Existing(wl,"保留备注");
+        fixture.open.Add(old);
+        var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var oj=new Report.Source{status="ok",at=now,items=new[]{pending}};
+        var learn=new Report.Source{status="ok",items=new[]{wl}};
+        var report=new Report{at=now,results=new Dictionary<string,Report.Source>{{"learn",learn},{"oj",oj}}};
+        using(var api=new Todoist("demo",fixture)) {
+            var first=Sync.Run(api,report,"auto",null);
+            Check(first.create==1 && first.update==1 && old.description.EndsWith("保留备注\n同步标识：oj:201"),"add OJ alias");
+            Check(fixture.open.Last().priority==2 && fixture.open.Last().due.date=="2028-02-01T15:59:00Z","OJ P3 UTC");
+            var raw=ProtectedData.Unprotect(File.ReadAllBytes(tempIndex),null,DataProtectionScope.CurrentUser);
+            var index=Json.Deserialize<LinkIndex.Store>(Encoding.UTF8.GetString(raw));
+            Check(index.byTaskId[old.id]=="oj:201" && index.byKey["oj:201"].courseId=="44" && index.byKey["oj:202"].sourceId=="202","OJ links");
+            learn.items=new Item[0];oj.completed=new[]{ac};
+            oj.cached=true;
+            Check(Sync.Run(api,report,"auto",null).close==0,"never close cached AC");
+            oj.cached=false;ac.passed=3;
+            Check(Sync.Run(api,report,"auto",null).close==0,"not all passed");
+            ac.passed=4;
+            var exported=Json.Deserialize<Report>(Json.Serialize(report));
+            var rawOJ=exported.results["oj"];
+            var answer=rawOJ.completed.Single();
+            answer.complete=true;answer.total=0;answer.wlKey=null;
+            answer.problems=Enumerable.Range(1,4).Select(i=>new Item.Problem{id=i.ToString(),ac=true}).ToArray();
+            rawOJ.verified=new[]{wl};
+            Check(Sync.Run(api,exported,"preview",null).close==0,"export requires exclusions applied");
+            rawOJ.eligible=new[]{ac.key};
+            Check(Sync.Run(api,exported,"preview",null).close==1,"export verifies AC");
+            answer.problems[0].ac=false;
+            Check(Sync.Run(api,exported,"preview",null).close==0,"export never trusts complete without AC");
+            var plan=Sync.Run(api,report,"preview",null);
+            Check(plan.close==1 && fixture.closed.Count==0,"preview AC");
+            fixture.wrong=true;
+            Reject(()=>Sync.Run(api,report,"sync",plan.fingerprint),"已变化");
+            fixture.wrong=false;
+            Check(Sync.Run(api,report,"sync",plan.fingerprint).verified==1 && fixture.closed.Single()==old,"close verified");
+            Check(Sync.Run(api,report,"auto",null).close==0 && fixture.posts==3,"no repeat close");
+        }
     }
 }
