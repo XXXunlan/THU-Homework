@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const fmt = ms => new Date(ms).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-const SITE_NAMES = { learn: '网络学堂', rain: '荷塘雨课堂' };
+const SITE_NAMES = { learn: '网络学堂', rain: '荷塘雨课堂', oj:'Tyche OJ' };
 
 function add(parent, tag, text, cls = '') {
   const el = document.createElement(tag);
@@ -47,9 +47,10 @@ function isTodoistDirectReady() {
 
 function allRawEntries() {
   const entries = [];
-  const src = latestRaw ?? (latest ? ExclusionRules.extractRawReport(latest) : null);
+  const src = latest?.results?.oj ? ExclusionRules.extractRawReport(latest) :
+    latestRaw ?? (latest ? ExclusionRules.extractRawReport(latest) : null);
   if (!src?.results) return entries;
-  for (const site of ['learn', 'rain']) {
+  for (const site of ['learn', 'rain','oj']) {
     const r = src.results[site];
     for (const item of r?.items ?? []) {
       entries.push({ site, siteName: SITE_NAMES[site], item });
@@ -260,8 +261,8 @@ function updateDialogPreview() {
   list.replaceChildren();
 
   if (dialogState.mode !== 'edit') {
-    $('rule-cleanup').disabled = !draft.enabled;
-    if (!draft.enabled) $('rule-cleanup').checked = false;
+    $('rule-cleanup').disabled = !draft.enabled || draft.platform==='oj';
+    if ($('rule-cleanup').disabled) $('rule-cleanup').checked = false;
   }
 
   if (!valid.ok) {
@@ -293,8 +294,9 @@ function updateDialogPreview() {
 
   if (dialogState.mode !== 'edit') {
     const projectLabel = targetProjectName();
-    $('rule-cleanup-hint').textContent = matched.length
-      ? '勾选后将检查这 ' + matched.length + ' 项作业在 Todoist「' + projectLabel + '」中的未完成任务并删除，保留已完成任务与含 OJ 标识的任务。'
+    const eligible=matched.filter(x=>x.site!=='oj').length;
+    $('rule-cleanup-hint').textContent = draft.platform==='oj' ? 'OJ 独立作业仅在本机展示，无需清理云端任务。' : eligible
+      ? '勾选后将检查这 ' + eligible + ' 项作业在 Todoist「' + projectLabel + '」中的未完成任务并删除，保留已完成任务与含 OJ 标识的任务。'
       : '当前清单无命中项；勾选后不会删除任何 Todoist 任务。';
   }
 
@@ -402,6 +404,77 @@ function openQuickIgnore(kind, item, site) {
   });
 }
 
+let ojBusy=false;
+function renderOJ(raw,projected) {
+  const root=$('oj-results');
+  root.replaceChildren();
+  $('oj-state').textContent=raw ? (raw.cached?'上次核对 ':'核对于 ')+fmt(raw.at) : '尚未检查';
+  if(ojBusy) return;
+  const excluded=new Set(projected?.excluded?.map(item=>item.key));
+  const merged=latest?.results.learn?.items?.filter(i=>i.ojKey).length||0;
+  $('oj-message').textContent=raw?.courseName ?
+    raw.courseName+' · 待办 '+((projected?.items?.length||0)+merged)+' · 全 AC '+raw.completed.length+
+    ' · 规则排除 '+excluded.size+' · 与学堂合并 '+merged+
+    (projected?.verified?.length?' · 已覆盖学堂未交 '+projected.verified.length:'') : '可在 OJ 设置中配置外层密码和学生登录。';
+  for(const i of raw?.issues??[]) add(root,'p',[i.course,i.error].filter(Boolean).join(' · '),'warn');
+  if(!raw?.courseName) return;
+  const details=add(root,'details','');
+  add(details,'summary','全部核对结果（含已完成和排除项）');
+  for(const x of [...raw.items,...raw.completed,...raw.practice]) {
+    const row=add(details,'p','');
+    const link=add(row,'a',x.title,'inline-link');
+    link.href=x.url;link.target='_blank';link.rel='noreferrer';
+    row.append(' · '+x.passed+'/'+x.problems.length+' AC'+(x.practice?' · 不计分练习':excluded.has(x.key)?' · 已排除':'')+
+      (x.complete?'':' · 未通过 '+x.problems.filter(p=>!p.ac).map(p=>p.title).join('、')));
+  }
+  for(const title of raw.skipped) add(details,'p',title+' · 已排除','muted');
+  if(projected?.items?.length) add(root,'p','仅在 OJ 发布的作业显示在本机清单中，暂不单独写入 Todoist。','muted');
+}
+$('oj-open').onclick=async()=>{
+  const cfg=await chrome.runtime.sendMessage({type:'ojStatus'});
+  if(!cfg || cfg.error) { $('oj-message').textContent='无法读取 OJ 设置，请重新加载扩展';return; }
+  $('oj-form').reset();
+  $('oj-outer').placeholder=cfg.hasOuter?'外层密码已保存，留空保持不变':'输入课程共用密码';
+  $('oj-saved').textContent=cfg.hasStudent?'已保存学生登录凭据，两个输入框留空即可沿用。':
+    '优先使用 Edge 会话。填写后可在登录过期时自动登录一次。';
+  $('oj-clear-outer-wrap').hidden=!cfg.hasOuter;
+  $('oj-clear-student-wrap').hidden=!cfg.hasStudent;
+  $('oj-group').value=cfg.gid||'';
+  $('oj-weekly').checked=!!cfg.weekly;
+  $('oj-error').textContent='';
+  $('oj-dialog').showModal();
+};
+$('oj-cancel').onclick=()=>$('oj-dialog').close();
+$('oj-dialog').onclose=()=>$('oj-form').reset();
+$('oj-form').onsubmit=async e=>{
+  e.preventDefault();
+  $('oj-save').disabled=true;
+  try {
+    const result=await chrome.runtime.sendMessage({type:'ojSave',outer:$('oj-outer').value,
+      username:$('oj-user').value,password:$('oj-password').value,gid:$('oj-group').value,
+      clearOuter:$('oj-clear-outer').checked,clearStudent:$('oj-clear-student').checked,
+      weekly:$('oj-weekly').checked&&!$('oj-clear-outer').checked});
+    if(!result?.ok) { $('oj-error').textContent=result?.error||'保存失败';return; }
+    $('oj-dialog').close();
+    $('oj-message').textContent='设置已保存，点「单独检查 OJ」即可验证，不会触发 Todoist 同步。';
+  } catch { $('oj-error').textContent='扩展连接中断，请重试'; }
+  finally { $('oj-save').disabled=false; }
+};
+$('oj-check').onclick=async()=>{
+  ojBusy=$('oj-check').disabled=$('oj-open').disabled=true;
+  $('oj-message').textContent='正在核对学生登录和每道题的评测结果…';
+  let error;
+  try {
+    const r=await chrome.runtime.sendMessage({type:'ojCheck'});
+    if(!r?.ok) error=r?.error||'OJ 查询失败';
+  } catch { error='OJ 查询中断，请重试'; }
+  finally {
+    ojBusy=$('oj-check').disabled=$('oj-open').disabled=false;
+    await render();
+    if(error) $('oj-message').textContent=error;
+  }
+};
+
 async function render() {
   const seq = ++renderSeq;
   const data = await chrome.storage.local.get(['started', 'report', 'rawReport', 'good', 'todo', 'dailySync', 'exclusionRules']);
@@ -430,6 +503,7 @@ async function render() {
   currentRules = rules;
   latest = data.report ?? null;
   latestRaw = data.rawReport ?? (latest ? ExclusionRules.extractRawReport(latest) : null);
+  renderOJ(latestRaw?.results?.oj,latest?.results?.oj);
 
   const running = data.started && Date.now() - data.started < 200000;
   showPlan(data.todo?.at === latest?.at ? data.todo : null, data.dailySync, running);
@@ -445,8 +519,14 @@ async function render() {
   if (latest) {
     const activeRows = [];
     const excludedRows = [];
-    for (const [key, name] of [['learn', '网络学堂'], ['rain', '荷塘雨课堂']]) {
+    for (const [key, name] of Object.entries(SITE_NAMES)) {
       const r = latest.results[key];
+      if(!r) continue;
+      if(key==='oj') {
+        for(const i of r.items??[]) activeRows.push({...i,site:key,name});
+        for(const i of r.excluded??[]) excludedRows.push({...i,site:key,name});
+        continue;
+      }
       const card = add($('sources'), 'article', '');
       add(card, 'strong', name);
       const ok = r.status === 'ok';
@@ -477,6 +557,15 @@ async function render() {
         link.href = i.url;
         link.target = '_blank';
         link.rel = 'noreferrer';
+        if(i.problems) {
+          const progress=add(body,'details','');
+          add(progress,'summary','OJ 已通过 '+i.passed+' / '+i.problems.length+' 题');
+          for(const p of i.problems) add(progress,'p',(p.ac?'AC · ':'未通过 · ')+p.title,p.ac?'muted':'warn');
+          if(i.ojUrl) {
+            const go=add(progress,'a','打开 OJ 作业','inline-link');
+            go.href=i.ojUrl;go.target='_blank';go.rel='noreferrer';
+          }
+        }
         if (i.description) {
           const detail = add(body, 'details', '');
           add(detail, 'summary', '作业说明');

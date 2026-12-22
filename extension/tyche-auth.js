@@ -1,5 +1,5 @@
 'use strict';
-// Only the service worker sees the local file. Do not expose it to content scripts.
+// Respond only to the outer HTTP Basic challenge.
 (() => {
   const target = new URL('http://166.111.236.164:6080/tyche/');
   const filter = {urls: [target.protocol+'//'+target.hostname+'/tyche/*']};
@@ -15,14 +15,8 @@
   }
 
   async function readAccount() {
-    const response = await fetch(chrome.runtime.getURL('tyche.local.json'), {
-      cache:'no-store', redirect:'error', signal:AbortSignal.timeout(4000)
-    });
-    if (!response.ok) return null;
-    const pair = await response.json();
-    if (typeof pair?.username !== 'string' || !pair.username || pair.username.includes(':') ||
-        typeof pair.password !== 'string' || !pair.password) return null;
-    return {username:pair.username,password:pair.password};
+    const {outer}=await Tyche.settings();
+    return outer ? {username:'cs',password:outer} : null;
   }
 
   if (typeof chrome === 'undefined') {

@@ -9,6 +9,17 @@
   <div class="toolbar"><button id="save" disabled>导出 JSON</button> <button id="refresh">立即刷新</button></div></header>
   <p id="time" role="status">正在读取本机结果…</p>
   <section id="sources"></section>
+  <div class="panel" id="oj-panel">
+    <div class="panel-head">
+      <div><strong>Tyche OJ</strong><small id="oj-state"></small></div>
+      <div class="toolbar">
+        <button class="btn-xs" id="oj-open">OJ 设置</button>
+        <button class="btn-xs" id="oj-check">单独检查 OJ</button>
+      </div>
+    </div>
+    <p id="oj-message" role="status" class="muted"></p>
+    <div id="oj-results"></div>
+  </div>
   <aside>
     <div class="todoist-head">
       <div class="todoist-title">
@@ -44,8 +55,34 @@
     <summary id="excluded-summary">已排除的作业</summary>
     <div id="excluded-items"></div>
   </details>
-  <footer>每天北京时间 08:00 自动查询，错过后当日启动 Edge 时补查。此处只显示平台记录，程设作业请另核对 OJ。</footer>
+  <footer>每天北京时间 08:00 自动查询，错过后当日启动 Edge 时补查。开启 OJ 后仅周六随常规刷新核对，其余时间沿用上次结果。</footer>
 </main>
+<dialog id="oj-dialog">
+  <form id="oj-form" method="dialog" autocomplete="off">
+    <h2>Tyche OJ 设置</h2>
+    <div class="field-grid">
+      <label class="field">外层密码（固定用户名 cs）
+        <input type="password" id="oj-outer" autocomplete="new-password" placeholder="输入课程共用密码">
+      </label>
+      <label class="field">课程链接或课程编号
+        <input type="text" id="oj-group" placeholder="留空时自动查找唯一的程序设计基础课程">
+      </label>
+      <strong>学生登录（可选）</strong>
+      <small id="oj-saved"></small>
+      <label class="field">学生账号<input type="text" id="oj-user" spellcheck="false" autocomplete="off"></label>
+      <label class="field">学生密码<input type="password" id="oj-password" autocomplete="new-password"></label>
+    </div>
+    <label class="check-row"><input id="oj-weekly" type="checkbox">周六随常规刷新自动检查 OJ</label>
+    <label class="check-row" id="oj-clear-student-wrap"><input type="checkbox" id="oj-clear-student">清除已保存的学生登录凭据</label>
+    <label class="check-row" id="oj-clear-outer-wrap"><input type="checkbox" id="oj-clear-outer">清除外层密码并停用周六检查</label>
+    <p class="muted">OJ 使用未加密的 HTTP。外层密码、学生账号和可用于登录的密码摘要仅保存在此浏览器的扩展存储中。学生密码原文不保存。请在可信网络下使用。</p>
+    <p id="oj-error" role="alert" class="warn"></p>
+    <div class="dialog-actions">
+      <button type="button" id="oj-cancel">取消</button>
+      <button type="submit" class="primary" id="oj-save">保存设置</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="rule-dialog">
   <form id="rule-form" method="dialog">
@@ -61,6 +98,7 @@
           <option value="all">全部平台</option>
           <option value="learn">网络学堂</option>
           <option value="rain">荷塘雨课堂</option>
+          <option value="oj">Tyche OJ</option>
         </select>
       </label>
       <label class="field">

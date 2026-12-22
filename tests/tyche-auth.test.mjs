@@ -36,7 +36,7 @@ test('隔离 Edge MV3 在后台响应 Basic 首次认证、登录失效和错误
     }
     if(req.url!==(shell?'/tyche/login-form':'/tyche/')) {res.writeHead(404).end();return;}
     const header=req.headers.authorization;
-    const ok=header==='Basic '+Buffer.from('demo:'+expected).toString('base64');
+    const ok=header==='Basic '+Buffer.from('cs:'+expected).toString('base64');
     hits.push(ok?'ok':header?'denied':'anonymous');
     if(hits.length>3) {res.writeHead(429).end();return;}
     if(!ok) {
@@ -61,17 +61,18 @@ test('隔离 Edge MV3 在后台响应 Basic 首次认证、登录失效和错误
   await fs.writeFile(path.join(dir,'tyche-auth.js'),source.replace(origin,local));
   await fs.writeFile(path.join(dir,'manifest.json'),JSON.stringify({
     manifest_version:3,name:'Tyche loopback only',version:'1.0',
-    permissions:['webRequest','webRequestAuthProvider'],
+    permissions:['webRequest','webRequestAuthProvider','storage'],
     host_permissions:['http://127.0.0.1/*'],
     background:{service_worker:'worker.js'}
   }));
   await fs.writeFile(path.join(dir,'worker.js'),[
-    "importScripts('tyche-auth.js');",
+    "importScripts('tyche-service.js','tyche-auth.js');",
     'globalThis.calls=0;',
     'const rawFetch=globalThis.fetch;',
     'globalThis.fetch=(...args)=>{globalThis.calls++;return rawFetch(...args)};'
   ].join('\n'));
 
+  await fs.copyFile('extension/tyche-service.js',path.join(dir,'tyche-service.js'));
   async function start() {
     context=await chromium.launchPersistentContext('',{channel:'msedge',headless:true,
       args:['--disable-extensions-except='+dir,'--load-extension='+dir]});
@@ -82,7 +83,7 @@ test('隔离 Edge MV3 在后台响应 Basic 首次认证、登录失效和错误
     hits.length=0;
     const before=await worker.evaluate(()=>globalThis.calls);
     const pagePromise=context.waitForEvent('page',{timeout:5000});
-    await fs.writeFile(path.join(dir,'tyche.local.json'),JSON.stringify({username:'demo',password:fixture}));
+    await fs.writeFile(path.join(dir,'tyche.local.json'),JSON.stringify({username:'cs',password:fixture}));
     await worker.evaluate(url=>chrome.tabs.create({url,active:false}),local+'/tyche/#!html/Login.html');
     const page=await pagePromise;
     if(success) await page.locator('#login_form').waitFor({timeout:4500});

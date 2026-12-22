@@ -1,14 +1,18 @@
 {
   "manifest_version": 3,
   "name": "清华作业清单",
-  "version": "0.4.1",
-  "description": "查询网络学堂与荷塘雨课堂未完成作业，支持通过 Todoist 个人 API 或本机程序同步。",
+  "version": "0.5.0",
+  "description": "查询网络学堂、荷塘雨课堂与 Tyche OJ 未完成作业，支持按题核对程设作业和 Todoist 同步。",
   "permissions": ["alarms", "storage", "nativeMessaging", "webRequest", "webRequestAuthProvider"],
   "host_permissions": ["https://api.todoist.com/*", "http://166.111.236.164/*"],
   "background": {"service_worker": "worker.js"},
   "action": {"default_title": "打开清华作业清单"},
   "options_page": "index.html",
   "content_scripts": [
+    {
+      "matches": ["http://166.111.236.164/tyche/*"],
+      "js": ["common.js","tyche-reader.js"]
+    },
     {
       "matches": ["https://learn.tsinghua.edu.cn/f/wlxt/index/course/student/", "https://learn.tsinghua.edu.cn/f/wlxt/index/course/student/index*","https://learn.tsinghua.edu.cn/f/wlxt/index/course/student/?*"],
       "js": ["common.js","learn.js"]

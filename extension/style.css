@@ -75,6 +75,10 @@ code { font-family:Consolas,"Cascadia Mono",monospace; font-size:12.5px; backgro
 
 dialog { border:none; border-radius:14px; padding:22px 24px; width:min(560px, calc(100vw - 32px)); box-shadow:0 18px 48px rgba(18,45,39,.22); color:#1c332e; background:white }
 dialog::backdrop { background:rgba(16,32,28,.45) }
+#oj-dialog { max-height:90vh; box-sizing:border-box; overflow:auto }
+#oj-dialog [hidden] { display:none }
+#oj-results details { max-height:260px; overflow:auto }
+#oj-panel .btn-xs { font-size:13px; padding:6px 12px }
 .field-grid { display:grid; gap:12px; margin:12px 0 }
 .field { display:flex; flex-direction:column; gap:4px; font-size:13px; color:#42665f }
 .field input, .field select { padding:8px 10px; border:1px solid #ccdbd2; border-radius:8px; font:inherit; font-size:14px; color:#1c332e; background:white }

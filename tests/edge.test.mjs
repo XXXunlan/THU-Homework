@@ -296,7 +296,7 @@ test('排除规则管理、快捷忽略同系列/单项/整课、折叠展示、
   await ui.locator('#rule-submit').click();
   await ui.waitForFunction(() => document.querySelectorAll('#items article').length === 2, null, { timeout: 5000 });
   await ui.locator('#rules-list .rule-row', { hasText: '不存在的标题' }).locator('button', { hasText: '删除' }).click();
-  await ui.waitForFunction(() => document.querySelectorAll('#rules-list .rule-row').length === 3, null, { timeout: 5000 });
+  await ui.waitForFunction(() => document.querySelectorAll('#rules-list .rule-row').length === 4, null, { timeout: 5000 });
 
   // 8. 非法 JSON 导入报错且不破坏现有规则
   await ui.locator('#import-rules-file').setInputFiles({
@@ -305,7 +305,7 @@ test('排除规则管理、快捷忽略同系列/单项/整课、折叠展示、
     buffer: Buffer.from('{bad', 'utf8')
   });
   await ui.waitForFunction(() => document.querySelector('#rules-status').textContent.includes('导入失败'), null, { timeout: 5000 });
-  assert.equal(await ui.locator('#rules-list .rule-row').count(), 3);
+  assert.equal(await ui.locator('#rules-list .rule-row').count(), 4);
 
   // 9. JSON 覆盖导入与合并导入 + 导出校验 + 折叠区停用恢复 + 刷新持久化
   const importPayload = JSON.stringify({

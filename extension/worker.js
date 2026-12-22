@@ -1,10 +1,13 @@
 'use strict';
-if (typeof importScripts === 'function') importScripts('rules.js', 'todoist.js', 'tyche-auth.js');
+if (typeof importScripts === 'function') importScripts('rules.js', 'todoist.js', 'tyche-service.js', 'tyche-auth.js');
 const sites = {learn:'https://learn.tsinghua.edu.cn/', rain:'https://pro.yuketang.cn/v2/web/index'};
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
 const day = ms => new Date(ms+8*3600000).toISOString().slice(0,10);
 const morning = ms => Date.parse(day(ms)+'T08:00:00+08:00');
-let running, syncing;
+let running, syncing, checkingOJ;
+function projectReport(raw,rules) {
+  return raw.results.oj ? Tyche.reconcile(raw,rules) : ExclusionRules.applyRulesToReport(raw,rules);
+}
 
 function normalizeTodoistConfig(raw) {
   const transport = raw?.transport === 'direct' ? 'direct' : 'native';
@@ -35,13 +38,16 @@ function directErrorText(err, fallback) {
 }
 
 async function loadRules() {
-  const {exclusionRules} = await chrome.storage.local.get('exclusionRules');
-  if (exclusionRules === undefined) {
-    const initial = ExclusionRules.defaultRules();
-    await chrome.storage.local.set({exclusionRules: initial});
-    return initial;
+  const {exclusionRules,ojRuleAdded}=await chrome.storage.local.get(['exclusionRules','ojRuleAdded']);
+  const rules=ExclusionRules.normalizeStoredRules(exclusionRules);
+  if(!ojRuleAdded || exclusionRules===undefined) {
+    const builtin=ExclusionRules.defaultRules().find(r=>r.id==='builtin-oj-ungraded');
+    if(!rules.some(r=>r.id===builtin.id || ExclusionRules.ruleSignature(r)===ExclusionRules.ruleSignature(builtin))) {
+      rules.push(builtin);
+    }
+    await chrome.storage.local.set({exclusionRules:rules,ojRuleAdded:true});
   }
-  return ExclusionRules.normalizeStoredRules(exclusionRules);
+  return rules;
 }
 
 async function updateBadge(report, todo) {
@@ -65,6 +71,7 @@ function packItems(items) {
 function compact(report) {
   const results={};
   for(const [site,{status,items}] of Object.entries(report.results)) {
+    if(site==='oj') continue;
     results[site]={status,items:packItems(items)};
   }
   return {at:report.at,results};
@@ -267,9 +274,9 @@ async function saveRules(nextRules, cleanupRule) {
   const stored = await chrome.storage.local.get(['rawReport','report','goodRaw','good']);
   const rawReport = stored.rawReport ?? (stored.report ? ExclusionRules.extractRawReport(stored.report) : null);
   const goodRaw = stored.goodRaw ?? (stored.good ? {...stored.good} : {});
-  const report = rawReport ? ExclusionRules.applyRulesToReport(rawReport, validated) : (stored.report ?? null);
+  const report = rawReport ? projectReport(rawReport, validated) : (stored.report ?? null);
   const good = ExclusionRules.applyRulesToGood(goodRaw, validated);
-  const patch = {exclusionRules: validated, goodRaw, good};
+  const patch = {exclusionRules: validated, goodRaw, good, ojRuleAdded:true};
   if (rawReport) patch.rawReport = rawReport;
   if (report) {
     patch.report = report;
@@ -285,7 +292,7 @@ async function saveRules(nextRules, cleanupRule) {
       if (!rawReport) {
         cleanup = {mode:'cleanup', deleted:0, notFound:0, review:0, verified:0, rows:[]};
       } else {
-        const matched = ExclusionRules.collectMatchedItems(rawReport, validCleanup.rule);
+        const matched = ExclusionRules.collectMatchedItems(projectReport(rawReport,[]), validCleanup.rule);
         const total = matched.learn.length + matched.rain.length;
         if (total === 0) {
           cleanup = {mode:'cleanup', deleted:0, notFound:0, review:0, verified:0, rows:[]};
@@ -302,9 +309,8 @@ async function visit(site) {
   const started = Date.now();
   let tab;
   try {
-    tab = await chrome.tabs.create({active:false, url:sites[site]});
-    // Only the student home or course index has a receiver. SSO runs in its
-    // own extension. No message or script ever targets the identity provider.
+    tab = site==='oj' ? await chrome.tabs.create({active:false,url:Tyche.loginUrl}) :
+      await chrome.tabs.create({active:false, url:sites[site]});
     while(Date.now()-started < 65000) {
       await sleep(1000);
       const state = await chrome.tabs.get(tab.id);
@@ -312,12 +318,13 @@ async function visit(site) {
       const ready = await chrome.tabs.sendMessage(tab.id,{ping:site}).catch(()=>false);
       if (!ready) continue;
       const result = await Promise.race([
-        chrome.tabs.sendMessage(tab.id,{read:site}),
+        site==='oj'?Tyche.read(tab.id):chrome.tabs.sendMessage(tab.id,{read:site}),
         sleep(120000).then(()=>{throw Error()})
       ]);
       if (!result?.status) throw Error();
       return {...result, ms:Date.now()-started};
     }
+    if(site==='oj') return failure('未进入 OJ，请检查校内网络及外层密码');
     return failure(site==='learn'?'未进入学生首页，请检查统一登录助手和人工验证':'请在 Edge 登录荷塘雨课堂后重试');
   } catch {
     return failure('后台标签页关闭、加载中断或查询超时');
@@ -331,6 +338,32 @@ async function visit(site) {
 function failure(error) {
   return {status:'error', issues:[{error}]};
 }
+async function fetchOJ() {
+  const at=Date.now();
+  const result=await visit('oj');
+  return {at,...result};
+}
+async function changeOJ(msg) {
+  if(running || syncing || checkingOJ) return {ok:false,error:'请等待当前刷新或同步结束'};
+  const operation=async()=>{
+    const {rawReport}=await chrome.storage.local.get('rawReport');
+    if(msg.type==='ojSave') {
+      const reset=await Tyche.configure(msg);
+      if(!reset || !rawReport?.results?.oj) return {ok:true};
+      delete rawReport.results.oj;
+    } else {
+      if(!rawReport) return {ok:false,error:'请先完成一次常规刷新'};
+      if(!(await Tyche.settings()).outer) return {ok:false,error:'请先设置 OJ 外层密码'};
+      rawReport.results.oj=await fetchOJ();
+    }
+    const report=projectReport(rawReport,await loadRules());
+    await chrome.storage.local.set({rawReport,report,todo:null});
+    await updateBadge(report,null);
+    return {ok:true};
+  };
+  checkingOJ=operation().finally(()=>{checkingOJ=null;});
+  return checkingOJ;
+}
 async function execute() {
   const start = Date.now();
   const {goodRaw={}, good={}} = await chrome.storage.local.get(['goodRaw','good']);
@@ -339,7 +372,11 @@ async function execute() {
   const pulse = setInterval(()=>chrome.runtime.getPlatformInfo(),20000);
   try {
     const rawResults = {};
-    await Promise.all(Object.keys(sites).map(async site=>{
+    const previous=(await chrome.storage.local.get('rawReport')).rawReport?.results?.oj;
+    const due=typeof Tyche!=='undefined' && Tyche.isSaturday(start) && (await Tyche.settings()).weekly;
+    if(previous && !due) rawResults.oj={...previous,cached:true};
+    await Promise.all([...Object.keys(sites),...(due?['oj']:[])].map(async site=>{
+      if(site==='oj') {rawResults.oj=await fetchOJ();return;}
       const result = await visit(site);
       rawResults[site] = result;
       if(result.status==='ok') goodRaw[site]={at:start,items:result.items};
@@ -349,7 +386,7 @@ async function execute() {
     }
     const rules = await loadRules();
     const rawReport = {at:start, ms:Date.now()-start, results:rawResults};
-    const report = ExclusionRules.applyRulesToReport(rawReport, rules);
+    const report = projectReport(rawReport, rules);
     const filteredGood = ExclusionRules.applyRulesToGood(goodRaw, rules);
     await chrome.storage.local.set({rawReport, report, goodRaw, good:filteredGood, started:null, todo:null});
     await updateBadge(report, null);
@@ -447,7 +484,7 @@ async function handleBridgeRefresh(port, id) {
 }
 
 function run() {
-  return running ??= Promise.resolve(syncing).catch(()=>{}).then(execute).finally(()=>{running=null});
+  return running ??= Promise.allSettled([syncing,checkingOJ]).then(execute).finally(()=>{running=null});
 }
 async function schedule(first=false) {
   await chrome.storage.local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
@@ -464,10 +501,18 @@ chrome.alarms.onAlarm.addListener(a=>{if(a.name==='daily') return schedule()});
 chrome.action.onClicked.addListener(()=>chrome.runtime.openOptionsPage());
 chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
   if (sender.url!==chrome.runtime.getURL('index.html')) return;
+  if(msg?.type==='ojStatus') {
+    Tyche.status().then(respond,()=>respond({error:'无法读取 OJ 设置'}));
+    return true;
+  }
+  if(msg?.type==='ojSave' || msg?.type==='ojCheck') {
+    changeOJ(msg).then(respond,e=>respond({ok:false,error:e.message||'OJ 操作失败'}));
+    return true;
+  }
   connectBridge(true);
   if(msg==='refresh') run().then(()=>respond(true),()=>respond(false));
   else if(msg==='preview'||msg==='sync') {
-    if(running || syncing) {respond(false);return;}
+    if(running || syncing || checkingOJ) {respond(false);return;}
     syncing=manual(msg).finally(()=>{syncing=null});
     syncing.then(respond,()=>respond(false));
   } else if (msg && typeof msg === 'object' && msg.type === 'saveRules') {

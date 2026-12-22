@@ -1,9 +1,9 @@
 'use strict';
 (function initExclusionRules(root) {
-  const PLATFORMS = ['all', 'learn', 'rain'];
+  const PLATFORMS = ['all', 'learn', 'rain', 'oj'];
   const MATCH_TYPES = ['exact', 'prefix', 'contains', 'regex'];
   const COURSE_MATCH_TYPES = ['exact', 'prefix', 'contains', 'regex'];
-  const PLATFORM_LABELS = { all: '全部平台', learn: '网络学堂', rain: '荷塘雨课堂' };
+  const PLATFORM_LABELS = { all: '全部平台', learn: '网络学堂', rain: '荷塘雨课堂', oj:'Tyche OJ' };
   const MATCH_LABELS = { exact: '完全匹配', prefix: '前缀匹配', contains: '包含匹配', regex: '正则表达式' };
   const COURSE_MATCH_LABELS = { exact: '精确', prefix: '前缀', contains: '包含', regex: '正则' };
 
@@ -16,6 +16,14 @@
       courseMatch: 'prefix',
       matchType: 'regex',
       pattern: '^期中考试查卷(报名)?$'
+    },
+    {
+      id: 'builtin-oj-ungraded',
+      enabled: true,
+      platform: 'oj',
+      course: '',
+      matchType: 'regex',
+      pattern: '不计分|不计入(?:总分|成绩)'
     }
   ];
 
@@ -51,7 +59,7 @@
     }
     const platform = input.platform == null || input.platform === '' ? 'all' : String(input.platform);
     if (!PLATFORMS.includes(platform)) {
-      return { ok: false, error: '来源平台无效，仅支持 all / learn / rain' };
+      return { ok: false, error: '来源平台无效，仅支持 all / learn / rain / oj' };
     }
     const course = input.course == null ? '' : String(input.course).trim();
     if (course.length > 300) {

@@ -18,7 +18,7 @@ const sampleItem = (overrides = {}) => ({
 
 test('默认迁移的查卷规则：仅命中网络学堂经济学原理查卷活动', () => {
   const rules = R.defaultRules();
-  assert.equal(rules.length, 1);
+  assert.equal(rules.length, 2);
   assert.equal(rules[0].id, 'builtin-econ-midterm-review');
 
   assert.ok(R.findMatchingRule(sampleItem(), 'learn', rules));
@@ -26,6 +26,17 @@ test('默认迁移的查卷规则：仅命中网络学堂经济学原理查卷�
   assert.equal(R.findMatchingRule(sampleItem(), 'rain', rules), null);
   assert.equal(R.findMatchingRule(sampleItem({ course: '微观经济学' }), 'learn', rules), null);
   assert.equal(R.findMatchingRule(sampleItem({ title: '逾期正式作业' }), 'learn', rules), null);
+});
+
+test('默认 OJ 规则只隐藏不计分任务，允许停用',()=>{
+  const rules=R.defaultRules();
+  for(const title of ['作业三（不计入总分）','期末题（不计分）','不计入成绩']) {
+    assert.equal(R.findMatchingRule({title},'oj',rules).id,'builtin-oj-ungraded');
+    assert.equal(R.findMatchingRule({title},'learn',rules),null);
+  }
+  assert.equal(R.findMatchingRule({title:'作业十二'},'oj',rules),null);
+  rules[1].enabled=false;
+  assert.equal(R.findMatchingRule({title:'作业三（不计入总分）'},'oj',rules),null);
 });
 
 test('四种匹配方式、多条件且关系、多规则或关系及启停状态', () => {
@@ -57,7 +68,8 @@ test('四种匹配方式、多条件且关系、多规则或关系及启停状�
 test('规则校验拒绝空条件、非法平台与无效正则', () => {
   assert.equal(R.validateRule({ platform: 'all', course: '', matchType: 'contains', pattern: '' }).ok, false);
   assert.equal(R.validateRule({ platform: 'all', course: '   ', matchType: 'contains', pattern: '   ' }).ok, false);
-  assert.equal(R.validateRule({ platform: 'oj', course: '课', matchType: 'exact', pattern: '题' }).ok, false);
+  assert.equal(R.validateRule({ platform: 'unknown', course: '课', matchType: 'exact', pattern: '题' }).ok, false);
+  assert.equal(R.validateRule({ platform: 'oj', course: '课', matchType: 'exact', pattern: '题' }).ok, true);
   assert.equal(R.validateRule({ platform: 'learn', course: '课', matchType: 'glob', pattern: '*' }).ok, false);
   assert.equal(R.validateRule({ platform: 'learn', course: '课', matchType: 'regex', pattern: '[未闭合' }).ok, false);
   assert.equal(R.validateRule({ platform: 'learn', course: '[未闭合', courseMatch: 'regex', matchType: 'exact', pattern: '' }).ok, false);
@@ -210,7 +222,7 @@ test('JSON 导出、导入校验、数组兼容及合并去重', () => {
   ]);
   assert.equal(merged.added, 1);
   assert.equal(merged.updated, 1);
-  assert.equal(merged.rules.length, 2);
+  assert.equal(merged.rules.length, initial.length+1);
   assert.equal(merged.rules[0].enabled, false);
 
   // 拒绝非法 JSON 与无效规则
