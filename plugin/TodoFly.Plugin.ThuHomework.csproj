@@ -8,8 +8,8 @@
     <Copyright>Copyright (c) 2026 Xunlan</Copyright>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
     <Description>THU-Homework adapter plugin for TodoFly</Description>
-    <TodoFlySdk Condition="'$(TodoFlySdk)' == '' and Exists('$(LocalAppData)\Programs\TodoFly\sdk\TodoFly.Plugins.dll')">$(LocalAppData)\Programs\TodoFly\sdk\TodoFly.Plugins.dll</TodoFlySdk>
     <TodoFlySdk Condition="'$(TodoFlySdk)' == '' and Exists('..\..\TodoFly\sdk\TodoFly.Plugins\bin\Release\net10.0\TodoFly.Plugins.dll')">..\..\TodoFly\sdk\TodoFly.Plugins\bin\Release\net10.0\TodoFly.Plugins.dll</TodoFlySdk>
+    <TodoFlySdk Condition="'$(TodoFlySdk)' == '' and Exists('$(LocalAppData)\Programs\TodoFly\sdk\TodoFly.Plugins.dll')">$(LocalAppData)\Programs\TodoFly\sdk\TodoFly.Plugins.dll</TodoFlySdk>
     <TodoFlySdk Condition="'$(TodoFlySdk)' == '' and Exists('..\..\TodoFly\sdk\TodoFly.Plugins\bin\Debug\net10.0\TodoFly.Plugins.dll')">..\..\TodoFly\sdk\TodoFly.Plugins\bin\Debug\net10.0\TodoFly.Plugins.dll</TodoFlySdk>
   </PropertyGroup>
   <ItemGroup>

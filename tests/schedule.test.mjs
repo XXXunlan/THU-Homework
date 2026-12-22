@@ -126,3 +126,79 @@ test('手动刷新、定时抓取与启动补查统一应用相同的排除规�
   assert.equal(store.report.results.rain.excluded.length, 1);
   assert.equal(badges.at(-1), '2');
 });
+
+test('Native Messaging 桥接收到 refresh 后执行抓取同步并回传完成结果', async () => {
+  const rulesSource = readFileSync(new URL('../extension/rules.js', import.meta.url), 'utf8');
+  const now = Date.parse('2027-01-01T02:00:00Z');
+  const store = { dailySync: true, exclusionRules: [] };
+  const portSent = [];
+  let onPortMessage = null;
+  const nativeSyncCalls = [];
+
+  const context = vm.createContext({
+    Date: class extends Date { static now() { return now; } },
+    Promise, setInterval: () => 1, clearInterval() {}, setTimeout, clearTimeout,
+    chrome: {
+      runtime: {
+        onStartup: { addListener() {} },
+        onInstalled: { addListener() {} },
+        onMessage: { addListener() {} },
+        getURL: p => 'chrome-extension://test/' + p,
+        getPlatformInfo: async () => ({}),
+        connectNative: () => ({
+          onMessage: { addListener: fn => { onPortMessage = fn; } },
+          onDisconnect: { addListener() {} },
+          postMessage: msg => { portSent.push(msg); }
+        }),
+        sendNativeMessage: async (_host, payload) => {
+          nativeSyncCalls.push(payload);
+          return { mode: payload.mode, create: 1, update: 0, same: 0, completed: 0, review: 0, verified: 1, skipped: [], rows: [] };
+        }
+      },
+      alarms: { onAlarm: { addListener() {} }, create: async () => {} },
+      storage: {
+        local: {
+          setAccessLevel() {},
+          get: async keys => {
+            if (keys == null) return { ...store };
+            if (typeof keys === 'string') return { [keys]: store[keys] };
+            const out = {};
+            for (const k of keys) out[k] = store[k];
+            return out;
+          },
+          set: async patch => { Object.assign(store, patch); }
+        }
+      },
+      action: {
+        onClicked: { addListener() {} },
+        setBadgeText: async () => {},
+        setBadgeBackgroundColor: async () => {}
+      }
+    }
+  });
+
+  vm.runInContext(rulesSource + '\n' + source + `
+    visit = async site => ({
+      status: 'ok',
+      coverage: [{ id: 'c1', name: '示例课', ok: true, count: 1 }],
+      items: [{ key: site === 'learn' ? 'wl:1' : 'yk:1:练习', sourceId: '1', courseId: '1', course: '示例课', title: '练习', due: null, url: 'https://learn.tsinghua.edu.cn/' }],
+      excluded: [], issues: []
+    });
+  `, context);
+
+  assert.deepEqual(JSON.parse(JSON.stringify(portSent[0])), { mode: 'bridge' });
+  onPortMessage({ type: 'ready' });
+  onPortMessage({ type: 'refresh', id: 'bridge-req-1' });
+
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(nativeSyncCalls.length, 1);
+  assert.equal(nativeSyncCalls[0].mode, 'auto');
+  assert.deepEqual(JSON.parse(JSON.stringify(portSent.at(-1))), {
+    mode: 'bridge_done',
+    id: 'bridge-req-1',
+    ok: true,
+    synced: true,
+    items: 2,
+    error: null
+  });
+});

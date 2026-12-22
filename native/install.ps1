@@ -18,7 +18,19 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 $allowed=Join-Path $dir 'Allowed.cs'
 ('static class Allowed {public const string Origin="'+$origin+'", Project="'+$ProjectId+'";}') | Set-Content -LiteralPath $allowed -Encoding ASCII
 $exe=Join-Path $dir 'ThuHomework.exe'
-& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /nowarn:0649 /codepage:65001 /target:exe /r:System.Net.Http.dll /r:System.Security.dll /r:System.Web.Extensions.dll "/out:$exe" $allowed "$PSScriptRoot\Host.cs" "$PSScriptRoot\LinkIndex.cs" "$PSScriptRoot\Sync.cs" "$PSScriptRoot\Todoist.cs"
+if(!$BuildOnly){
+    try {
+        $stopEvent=[Threading.EventWaitHandle]::OpenExisting('Local\THU.Homework.Bridge.Stop')
+        $stopEvent.Set() | Out-Null
+        $stopEvent.Dispose()
+    } catch {}
+    for($i=0; $i -lt 25; $i++){
+        $running=Get-Process -Name 'ThuHomework' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+        if(!$running){ break }
+        Start-Sleep -Milliseconds 150
+    }
+}
+& "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /nowarn:0649 /codepage:65001 /target:exe /r:System.Core.dll /r:System.Net.Http.dll /r:System.Security.dll /r:System.Web.Extensions.dll "/out:$exe" $allowed "$PSScriptRoot\Bridge.cs" "$PSScriptRoot\Host.cs" "$PSScriptRoot\LinkIndex.cs" "$PSScriptRoot\Sync.cs" "$PSScriptRoot\Todoist.cs"
 if($LASTEXITCODE -ne 0){throw "Build failed"}
 Set-Content -LiteralPath $config -Value $ProjectId -Encoding ASCII
 $json=@{name=$name;description='THU Homework Todoist';path=$exe;type='stdio';allowed_origins=@($origin)} | ConvertTo-Json
@@ -37,8 +49,8 @@ if(!$SkipPlugin){
         $dotnet=if(Test-Path $privateSdk){$privateSdk}elseif(Get-Command dotnet -ErrorAction SilentlyContinue){'dotnet'}else{$null}
         $sdkCandidates=@(
             $TodoFlySdk,
-            (Join-Path $env:LOCALAPPDATA 'Programs\TodoFly\sdk\TodoFly.Plugins.dll'),
             (Join-Path $PSScriptRoot '..\..\TodoFly\sdk\TodoFly.Plugins\bin\Release\net10.0\TodoFly.Plugins.dll'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\TodoFly\sdk\TodoFly.Plugins.dll'),
             (Join-Path $PSScriptRoot '..\..\TodoFly\sdk\TodoFly.Plugins\bin\Debug\net10.0\TodoFly.Plugins.dll')
         ) | Where-Object { $_ -and (Test-Path $_) }
         $sdkPath=$sdkCandidates | Select-Object -First 1

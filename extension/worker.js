@@ -353,21 +353,105 @@ async function execute() {
     const filteredGood = ExclusionRules.applyRulesToGood(goodRaw, rules);
     await chrome.storage.local.set({rawReport, report, goodRaw, good:filteredGood, started:null, todo:null});
     await updateBadge(report, null);
+    const hasItems = Object.values(report.results).some(x=>x.status==='ok' && x.items?.length);
+    const { config } = await getTodoistState();
     if((await chrome.storage.local.get('dailySync')).dailySync) {
       await todoist('auto',report);
-    } else {
-      const { config } = await getTodoistState();
-      if(config.transport === 'native' && Object.values(report.results).some(x=>x.status==='ok' && x.items?.length)) {
-        chrome.runtime.sendNativeMessage('cn.thu.homework.todoist',{mode:'index',report:compact(report)}).catch(()=>{});
+      if(config.transport === 'direct' && bridgePort && hasItems) {
+        await chrome.runtime.sendNativeMessage('cn.thu.homework.todoist',{mode:'index',report:compact(report)}).catch(()=>{});
       }
+    } else if((config.transport === 'native' || bridgePort) && hasItems) {
+      await chrome.runtime.sendNativeMessage('cn.thu.homework.todoist',{mode:'index',report:compact(report)}).catch(()=>{});
     }
   } finally { clearInterval(pulse); }
 }
+let bridgePort = null;
+let bridgeRetryTimer = null;
+let bridgeFailures = 0;
+
+function connectBridge(reset = false) {
+  if (reset) bridgeFailures = 0;
+  if (bridgePort || typeof chrome?.runtime?.connectNative !== 'function') return;
+  let port;
+  try {
+    port = chrome.runtime.connectNative('cn.thu.homework.todoist');
+  } catch {
+    return;
+  }
+  if (!port) return;
+  bridgePort = port;
+  const connectedAt = Date.now();
+  let ready = false;
+
+  port.onMessage.addListener(msg => {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'ready') {
+      ready = true;
+      bridgeFailures = 0;
+      return;
+    }
+    if (msg.type === 'busy') {
+      bridgeFailures = 99;
+      return;
+    }
+    if (msg.type === 'refresh' && typeof msg.id === 'string') {
+      handleBridgeRefresh(port, msg.id);
+    }
+  });
+
+  port.onDisconnect.addListener(() => {
+    const err = chrome.runtime?.lastError?.message || '';
+    if (bridgePort === port) bridgePort = null;
+    if (/not found|forbidden|prohibited|specified native messaging host/i.test(err)) {
+      return;
+    }
+    if (!ready && Date.now() - connectedAt < 1000) bridgeFailures++;
+    else bridgeFailures = 0;
+    if (bridgeFailures >= 4) return;
+    const delay = ready ? 3000 : Math.min(60000, 3000 * (1 << bridgeFailures));
+    if (typeof setTimeout === 'function') {
+      if (bridgeRetryTimer && typeof clearTimeout === 'function') clearTimeout(bridgeRetryTimer);
+      bridgeRetryTimer = setTimeout(() => { bridgeRetryTimer = null; connectBridge(); }, delay);
+    }
+  });
+
+  try {
+    port.postMessage({ mode: 'bridge' });
+  } catch {
+    if (bridgePort === port) bridgePort = null;
+  }
+}
+
+async function handleBridgeRefresh(port, id) {
+  try {
+    await run();
+    const { report, todo, dailySync } = await chrome.storage.local.get(['report', 'todo', 'dailySync']);
+    const results = report?.results || {};
+    const learnOk = results.learn?.status === 'ok';
+    const rainOk = results.rain?.status === 'ok';
+    const ok = learnOk && rainOk && !todo?.error;
+    let error = null;
+    if (todo?.error) error = todo.error;
+    else if (!learnOk && !rainOk) error = '双平台均未能读取，请在 Edge 检查登录';
+    else if (!learnOk) error = '网络学堂读取未完整，请在 Edge 查看';
+    else if (!rainOk) error = '雨课堂读取未完整，请在 Edge 查看';
+    const items = Object.values(results).reduce((n, x) => n + (x?.items?.length || 0), 0);
+    try {
+      port.postMessage({ mode: 'bridge_done', id, ok, synced: !!dailySync, items, error });
+    } catch {}
+  } catch {
+    try {
+      port.postMessage({ mode: 'bridge_done', id, ok: false, synced: false, items: 0, error: '清华作业刷新异常' });
+    } catch {}
+  }
+}
+
 function run() {
   return running ??= Promise.resolve(syncing).catch(()=>{}).then(execute).finally(()=>{running=null});
 }
 async function schedule(first=false) {
   await chrome.storage.local.setAccessLevel({accessLevel:'TRUSTED_CONTEXTS'});
+  connectBridge();
   const now = Date.now();
   const today = morning(now);
   await chrome.alarms.create('daily',{when:today>now?today:today+86400000});
@@ -380,6 +464,7 @@ chrome.alarms.onAlarm.addListener(a=>{if(a.name==='daily') return schedule()});
 chrome.action.onClicked.addListener(()=>chrome.runtime.openOptionsPage());
 chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
   if (sender.url!==chrome.runtime.getURL('index.html')) return;
+  connectBridge(true);
   if(msg==='refresh') run().then(()=>respond(true),()=>respond(false));
   else if(msg==='preview'||msg==='sync') {
     if(running || syncing) {respond(false);return;}
@@ -402,3 +487,4 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
   } else return;
   return true;
 });
+connectBridge();

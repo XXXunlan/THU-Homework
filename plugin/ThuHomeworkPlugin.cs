@@ -1,3 +1,4 @@
+using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -8,6 +9,7 @@ namespace TodoFly.Plugin.ThuHomework;
 public sealed partial class ThuHomeworkPlugin : ITodoFlyPlugin
 {
     const string MarkerPrefix = "同步标识：";
+    const string DefaultPipeName = "THU.Homework.RefreshBridge";
     const int TodoistP3 = 2;
 
     static readonly JsonSerializerOptions JsonOptions = new()
@@ -35,6 +37,14 @@ public sealed partial class ThuHomeworkPlugin : ITodoFlyPlugin
         public Dictionary<string, string>? ByTaskId { get; set; }
     }
 
+    sealed class BridgeResponse
+    {
+        public bool Ok { get; set; }
+        public bool Synced { get; set; }
+        public int Items { get; set; }
+        public string? Error { get; set; }
+    }
+
     IPluginHost? host;
     string indexPath = "";
     DateTime cachedStamp;
@@ -57,6 +67,8 @@ public sealed partial class ThuHomeworkPlugin : ITodoFlyPlugin
         }
     }
 
+    public string? RefreshingStatusText => "正在刷新清华作业…";
+
     public void Initialize(IPluginHost pluginHost)
     {
         host = pluginHost;
@@ -67,6 +79,86 @@ public sealed partial class ThuHomeworkPlugin : ITodoFlyPlugin
     }
 
     public void Reload() => RefreshIfChanged(force: true);
+
+    public async Task<PluginRefreshResult?> RefreshAsync(CancellationToken cancellationToken)
+    {
+        var envPipe = Environment.GetEnvironmentVariable("THU_HOMEWORK_BRIDGE_PIPE");
+        var pipeName = !string.IsNullOrWhiteSpace(envPipe) && Regex.IsMatch(envPipe, @"^[A-Za-z0-9._-]{1,128}$")
+            ? envPipe
+            : DefaultPipeName;
+
+        try
+        {
+            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                connectCts.CancelAfter(300);
+                try
+                {
+                    await client.ConnectAsync(connectCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    return new PluginRefreshResult(Triggered: false, Succeeded: true, Message: "未连上 Edge 扩展");
+                }
+                catch (IOException)
+                {
+                    return new PluginRefreshResult(Triggered: false, Succeeded: true, Message: "未连上 Edge 扩展");
+                }
+            }
+
+            using var reader = new StreamReader(client, new UTF8Encoding(false), false, 1024, leaveOpen: true);
+            using var writer = new StreamWriter(client, new UTF8Encoding(false), 1024, leaveOpen: true) { AutoFlush = true };
+
+            var payload = JsonSerializer.Serialize(new { action = "refresh", id = Guid.NewGuid().ToString("N") });
+            await writer.WriteLineAsync(payload.AsMemory(), cancellationToken).ConfigureAwait(false);
+
+            using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            waitCts.CancelAfter(TimeSpan.FromSeconds(45));
+            string? line;
+            try
+            {
+                line = await reader.ReadLineAsync(waitCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                RefreshIfChanged(force: true);
+                return new PluginRefreshResult(Triggered: true, Succeeded: false, Message: "清华作业刷新超时，请在 Edge 查看");
+            }
+
+            RefreshIfChanged(force: true);
+            if (string.IsNullOrWhiteSpace(line))
+                return new PluginRefreshResult(Triggered: true, Succeeded: false, Message: "清华作业扩展连接已断开");
+
+            BridgeResponse? resp;
+            try { resp = JsonSerializer.Deserialize<BridgeResponse>(line, JsonOptions); }
+            catch { return new PluginRefreshResult(Triggered: true, Succeeded: false, Message: "清华作业刷新返回格式异常"); }
+
+            if (resp == null)
+                return new PluginRefreshResult(Triggered: true, Succeeded: false, Message: "清华作业刷新未返回结果");
+
+            if (resp.Ok)
+            {
+                return new PluginRefreshResult(
+                    Triggered: true,
+                    Succeeded: true,
+                    Message: resp.Synced ? "已刷新清华作业" : "已刷新作业索引");
+            }
+
+            return new PluginRefreshResult(
+                Triggered: true,
+                Succeeded: false,
+                Message: string.IsNullOrWhiteSpace(resp.Error) ? "清华作业刷新未完整，请在 Edge 查看" : resp.Error);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return new PluginRefreshResult(Triggered: true, Succeeded: false, Message: "清华作业刷新异常");
+        }
+    }
 
     public TaskDecoration? Decorate(TodoFlyTask task)
     {
