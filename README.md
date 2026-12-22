@@ -10,7 +10,7 @@
 - **定时检查与补查**：每天北京时间 08:00 自动检查；如果当天 08:00 之后才打开 Edge 且当日尚无检查记录，会自动补查一次。
 - **作业排除规则**：支持按平台、课程名和作业标题过滤不需要关注的通知或报名项，提供「忽略此项」「忽略同系列」「忽略此课」快捷操作与命中预览，并支持规则 JSON 导入导出。
 - **可选同步至 Todoist（Windows）**：本机程序复用当前 Windows 用户在 [TodoFly](https://github.com/XXXunlan/TodoFly) 中的授权，直连 Todoist API v1。支持预览逐项核对、去重保护、写入后回读校验、可选自动同步及按规则清理未完成任务。
-- **可选 TodoFly 插件适配**：配合 TodoFly 1.4.0+ 使用时，自动在任务行和详情页显示直达提交页的快捷按钮，并隐藏同步作业默认的 P3 优先级标识，不在云端任务中写入网址。
+- **可选 TodoFly 插件适配**：配合 [TodoFly](https://github.com/XXXunlan/TodoFly) 1.4.0+ 使用时，自动在任务行和详情页显示直达提交页的快捷按钮，并隐藏同步作业默认的 P3 优先级标识，不在云端任务中写入网址。
 
 ## 安装与使用
 
@@ -18,7 +18,7 @@
 
 - **基础抓取与排除规则**：Microsoft Edge。
 - **Todoist 本机同步（可选）**：64 位 Windows、系统内置 .NET Framework 4.8，以及同一 Windows 账户下已登录的 [TodoFly](https://github.com/XXXunlan/TodoFly)。
-- **TodoFly 插件编译（可选）**：.NET 10 SDK 与 TodoFly 1.4.0+（带 `TodoFly.Plugins.dll`）。
+- **TodoFly 插件编译（可选）**：.NET 10 SDK 与 [TodoFly](https://github.com/XXXunlan/TodoFly) 1.4.0+（带 `TodoFly.Plugins.dll`）。
 
 ### 加载扩展
 
@@ -104,7 +104,7 @@ $plan.rows | Format-Table action,name,deadline
 
 ## TodoFly 插件适配（可选）
 
-运行 `.\native\install.ps1` 时，若本机已安装 TodoFly 1.4.0+（存在 `%LOCALAPPDATA%\Programs\TodoFly\sdk\TodoFly.Plugins.dll`）和 .NET 10 SDK，脚本会自动编译 `plugin/` 目录下的「清华作业适配」插件并部署到 `%LOCALAPPDATA%\TodoFly\plugins\thu-homework\`。
+运行 `.\native\install.ps1` 时，若本机已安装 [TodoFly](https://github.com/XXXunlan/TodoFly) 1.4.0+（存在 `%LOCALAPPDATA%\Programs\TodoFly\sdk\TodoFly.Plugins.dll`）和 .NET 10 SDK，脚本会自动编译 `plugin/` 目录下的「清华作业适配」插件并部署到 `%LOCALAPPDATA%\TodoFly\plugins\thu-homework\`。
 
 - **本机链接索引**：刷新或同步完成后，本机程序会将校验通过的课程标识、提交页标识（网络学堂 `xszyid` / 雨课堂 `leaf_id`）及 Todoist 任务映射用当前 Windows 用户的 DPAPI 加密写入 `%LOCALAPPDATA%\THU-Homework\links.dat`（未开启自动同步时也会静默更新索引，不访问 Todoist）。
 - **界面效果**：在 TodoFly 中，识别出的清华作业默认隐藏 P3 标识，并在任务行右侧显示「去提交」、在详情页显示直达网络学堂或荷塘雨课堂提交页的按钮（缺少提交页标识时自动回退到课程作业页）。普通手动任务不受影响，可在 TodoFly「设置 › 插件」中随时开关或卸载。
@@ -154,7 +154,7 @@ npm test
 ## 常见问题与卸载
 
 - **本机同步提示连接失败**：检查 `%LOCALAPPDATA%\THU-Homework\host\host.json` 中的路径和 `allowed_origins`，以及注册表 `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\cn.thu.homework.todoist`。如果移动了仓库目录，需重新运行 `.\native\install.ps1` 并在 Edge 重新加载 `extension/`。
-- **Todoist 返回 401 / 403 / 404**：`401` 请在 TodoFly 中重新验证登录；`403` 或 `404` 请核对项目是否为本人私有项目「课程作业」以及项目 ID 是否正确（更换项目需重新传 `-ProjectId` 运行安装脚本）。
+- **Todoist 返回 401 / 403 / 404**：`401` 请在 [TodoFly](https://github.com/XXXunlan/TodoFly) 中重新验证登录；`403` 或 `404` 请核对项目是否为本人私有项目「课程作业」以及项目 ID 是否正确（更换项目需重新传 `-ProjectId` 运行安装脚本）。
 - **雨课堂同班改名出现待核对**：雨课堂旧同步标识包含原题名，教师改名后可能被视为新任务，请展开「逐项核对」人工确认。
 - **停用与卸载**：关闭扩展即可停止抓取与同步；如需彻底移除本机同步程序，删除注册表项 `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\cn.thu.homework.todoist` 与 `%LOCALAPPDATA%\THU-Homework\` 目录即可（不会删除 TodoFly 授权或云端 Todoist 任务）。TodoFly 插件可在 TodoFly「设置 › 插件」中直接卸载。
 
