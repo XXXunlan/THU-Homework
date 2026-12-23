@@ -71,11 +71,11 @@ test('本机刷新桥接：Native Messaging 握手、命名管道转发、非法
   const pipeName = 'THU.Homework.TestPipe.' + suffix;
   const mutexName = 'Local\\THU.Homework.TestBridge.' + suffix;
   const stopName = 'Local\\THU.Homework.TestBridgeStop.' + suffix;
-  const origin = 'chrome-extension://testbridgeorigin/';
+  const origin = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/';
+  const badOrigin = 'chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba/';
 
   const entry = join(dir, 'BridgeHarness.cs');
   writeFileSync(entry, `
-static class Allowed { public const string Origin = "${origin}", Project = "demo"; }
 static class BridgeInit {
   static int Main(string[] args) {
     Bridge.PipeNameOverride = "${pipeName}";
@@ -91,9 +91,26 @@ static class BridgeInit {
     '/nologo', '/codepage:65001', '/nowarn:0649', '/main:BridgeInit',
     '/r:System.Core.dll', '/r:System.Net.Http.dll', '/r:System.Security.dll', '/r:System.Web.Extensions.dll',
     '/out:' + exe,
-    entry, join('native', 'Bridge.cs'), join('native', 'Host.cs'),
+    entry, join('native', 'Bridge.cs'), join('native', 'Config.cs'), join('native', 'Host.cs'),
     join('native', 'LinkIndex.cs'), join('native', 'Sync.cs'), join('native', 'Todoist.cs')
   ], { stdio: 'inherit' });
+
+  // Write runtime host.json without project.txt first (bridge-only mode)
+  writeFileSync(join(dir, 'host.json'), JSON.stringify({
+    name: 'cn.thu.homework.todoist',
+    description: 'THU Homework Todoist',
+    path: exe,
+    type: 'stdio',
+    allowed_origins: [origin]
+  }), 'utf8');
+
+  // Unauthorized origin must not enter native bridge mode
+  const badChild = spawn(exe, [badOrigin], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const badExit = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { badChild.kill(); reject(new Error('bad origin did not exit')); }, 5000);
+    badChild.on('exit', code => { clearTimeout(timer); resolve(code); });
+  });
+  assert.equal(badExit, 1);
 
   const child = spawn(exe, [origin], { stdio: ['pipe', 'pipe', 'pipe'] });
   t.after(() => { if (!child.killed) child.kill(); });
@@ -120,7 +137,16 @@ static class BridgeInit {
   const pipeResp = await pipePromise;
   assert.deepEqual(pipeResp, { ok: true, synced: true, items: 5, error: null });
 
-  // 3. Closing stdin (simulating Edge exit) terminates the bridge cleanly
+  // 3. Preview without project.txt must fail cleanly with binding message
+  const noProj = spawn(exe, [origin], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const nextNoProj = createFrameReader(noProj.stdout);
+  noProj.stdin.write(encodeFrame({ mode: 'preview', report: { at: Date.now(), results: {} } }));
+  const noProjResp = await nextNoProj();
+  assert.match(noProjResp.error || '', /尚未绑定 Todoist 项目/);
+  noProj.stdin.end();
+  await new Promise(r => noProj.on('exit', r));
+
+  // 4. Closing stdin (simulating Edge exit) terminates the bridge cleanly
   const exited = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('bridge did not exit on stdin EOF')), 5000);
     child.on('exit', code => { clearTimeout(timer); resolve(code); });

@@ -85,13 +85,22 @@ OJ 仅提供 HTTP 连接。扩展使用 webRequest 和 webRequestAuthProvider �
 4. 在下拉框中选择任意目标私人项目，或在下方输入名称点击**新建并选中**一键创建私人项目，最后点击**保存设置**。
 5. 如需更换 Token 或清除凭据，再次打开**连接方式**点击**更换 Token**或**断开并清除**即可。
 
-### 方式二：Windows 本机程序（通过 TodoFly 授权）
+### 方式二：一键联动 TodoFly（Windows 推荐）
 
-如果你在 Windows 上同时使用 [TodoFly](https://github.com/XXXunlan/TodoFly)，可继续通过本机程序复用其加密授权，并同时获得 TodoFly 提交页直达插件：
+如果你在 Windows 上同时使用 [TodoFly](https://github.com/XXXunlan/TodoFly) 1.5.0+，无需手动查找项目 ID 或敲 PowerShell 命令：
 
-1. 在 Todoist 中准备一个名为 **`课程作业`** 的**私人**项目，记下其项目 ID（项目页网址末尾的字母数字串）。
+1. 先分别安装 **TodoFly 1.5.0+**（运行 `TodoFly-Setup.exe` 并登录 Todoist）和本扩展（在 Edge 加载 `extension/`）。
+2. 点击清单页 Todoist 卡片右上角的**一键联动 TodoFly**（也可在 TodoFly「设置 › 插件 › 联动清华作业清单」发起）。
+3. TodoFly 会弹出确认页，显示扩展 ID 和目标私人项目（默认自动选中「课程作业」或一键新建；若你继续使用扩展内 API 直连，也可选择仅联动直达提交页和 `F5` 刷新）。
+4. 点击**确认联动**，TodoFly 会自动从本仓库最新 Release 下载预编译插件和本机桥接程序 `ThuHomework.exe`，校验 SHA-256 后安装并注册，切回 Edge 即可自动连通（状态变为 `TodoFly 已连接`）。
+
+#### 离线 / 手动安装本机程序（备选）
+
+如果处于离线环境，也可在解压目录或仓库根目录用 PowerShell 执行：
+
+1. 在 Todoist 中准备一个名为 **`课程作业`** 的**私人**项目，记下其项目 ID（若只用直连 API 并只需要提交页直达与 `F5` 联动，可改传 `-BridgeOnly`）。
 2. 在同一 Windows 账户下登录 [TodoFly](https://github.com/XXXunlan/TodoFly)（无需保持 TodoFly 窗口常驻，本机程序只读取其加密授权文件）。
-3. 在解压目录或仓库根目录用 PowerShell 执行：
+3. 运行：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\native\install.ps1 -ProjectId '<替换为你的私人项目ID>'

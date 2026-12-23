@@ -423,6 +423,7 @@ async function execute(forceOJ=false) {
   } finally { clearInterval(pulse); }
 }
 let bridgePort = null;
+let bridgeReady = false;
 let bridgeRetryTimer = null;
 let bridgeFailures = 0;
 
@@ -437,6 +438,7 @@ function connectBridge(reset = false) {
   }
   if (!port) return;
   bridgePort = port;
+  bridgeReady = false;
   const connectedAt = Date.now();
   let ready = false;
 
@@ -444,6 +446,7 @@ function connectBridge(reset = false) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'ready') {
       ready = true;
+      bridgeReady = true;
       bridgeFailures = 0;
       return;
     }
@@ -458,7 +461,10 @@ function connectBridge(reset = false) {
 
   port.onDisconnect.addListener(() => {
     const err = chrome.runtime?.lastError?.message || '';
-    if (bridgePort === port) bridgePort = null;
+    if (bridgePort === port) {
+      bridgePort = null;
+      bridgeReady = false;
+    }
     if (/not found|forbidden|prohibited|specified native messaging host/i.test(err)) {
       return;
     }
@@ -557,6 +563,11 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
     handleTodoistSaveConfig(msg).then(respond, e=>respond({ok:false, error:e?.message || '保存连接配置失败'}));
   } else if (msg && typeof msg === 'object' && msg.type === 'todoistDisconnect') {
     handleTodoistDisconnect().then(respond, e=>respond({ok:false, error:e?.message || '断开连接失败'}));
+  } else if (msg && typeof msg === 'object' && msg.type === 'bridgeStatus') {
+    const wasConnected = !!bridgePort && bridgeReady;
+    if (!wasConnected) connectBridge(!!msg.reconnect);
+    const waitMs = !wasConnected && msg.reconnect ? 350 : 0;
+    sleep(waitMs).then(() => respond({ ok: true, connected: !!bridgePort && bridgeReady }));
   } else return;
   return true;
 });

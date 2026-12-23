@@ -45,7 +45,7 @@ class Host {
         }
     }
     static int Main(string[] args) {
-        bool native=args.Length>0 && args[0]==Allowed.Origin;
+        bool native=args.Length>0 && HostConfig.IsAllowedOrigin(args[0]);
         var stdin = native ? Console.OpenStandardInput() : null;
         var stdout = native ? Console.OpenStandardOutput() : null;
         try {
@@ -76,7 +76,7 @@ class Host {
                     if(input.mode=="index") {
                         Send(native,stdout,new {mode="index",indexed=LinkIndex.Update(input.report,null)});
                     } else {
-                        using(var api=new Todoist(Allowed.Project))
+                        using(var api=new Todoist(HostConfig.RequireProjectId()))
                             Send(native,stdout,input.mode=="cleanup"?Sync.Cleanup(api,input.report):Sync.Run(api,input.report,input.mode,input.proof));
                     }
                 } finally {mutex.ReleaseMutex();}

@@ -103,6 +103,7 @@ function renderTodoistHeader() {
     badge.textContent = '本机程序 / TodoFly';
     badge.className = 'tag';
   }
+  renderBridgeBadge();
 }
 
 function showPlan(todo, auto, running) {
@@ -1061,5 +1062,62 @@ $('todoist-form').onsubmit = async ev => {
   }
 };
 
+let bridgeCheckAt = 0;
+let bridgeConnected = null;
+
+function renderBridgeBadge() {
+  const el = $('todofly-link-badge');
+  const btn = $('todofly-link');
+  if (el) {
+    if (bridgeConnected === true) {
+      el.textContent = 'TodoFly 已连接';
+      el.className = 'tag';
+      el.hidden = false;
+    } else if (todoistStatus.config.transport === 'native' && bridgeConnected === false) {
+      el.textContent = '未连上 TodoFly';
+      el.className = 'tag tag-warn';
+      el.hidden = false;
+    } else {
+      el.hidden = true;
+    }
+  }
+  if (btn) {
+    btn.textContent = bridgeConnected === true ? '重新联动' : '一键联动 TodoFly';
+  }
+}
+
+async function checkBridgeStatus(reconnect = false) {
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'bridgeStatus', reconnect });
+    if (res?.ok) {
+      bridgeConnected = !!res.connected;
+      renderBridgeBadge();
+    }
+  } catch {}
+}
+
+function openTodoFlyLink() {
+  const id = String(chrome.runtime?.id || '');
+  if (!/^[a-p]{32}$/.test(id)) return;
+  const link = document.createElement('a');
+  link.href = 'todofly://link?ext=' + id;
+  link.rel = 'noreferrer';
+  link.click();
+}
+
+if ($('todofly-link')) $('todofly-link').onclick = openTodoFlyLink;
+if ($('todoist-native-link')) $('todoist-native-link').onclick = openTodoFlyLink;
+
+function refreshBridgeOnFocus() {
+  if (Date.now() - bridgeCheckAt < 1500) return;
+  bridgeCheckAt = Date.now();
+  checkBridgeStatus(true);
+}
+window.addEventListener('focus', refreshBridgeOnFocus);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshBridgeOnFocus();
+});
+
 chrome.storage.onChanged.addListener(render);
 render();
+checkBridgeStatus(true);

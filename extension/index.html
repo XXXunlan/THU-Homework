@@ -25,8 +25,12 @@
       <div class="todoist-title">
         <strong id="todoist-heading">Todoist · 课程作业</strong>
         <span id="todoist-mode-badge" class="tag">本机程序 / TodoFly</span>
+        <span id="todofly-link-badge" class="tag tag-muted" hidden></span>
       </div>
-      <button id="todoist-connect" type="button" class="btn-xs">连接方式</button>
+      <div class="toolbar">
+        <button id="todofly-link" type="button" class="btn-xs">一键联动 TodoFly</button>
+        <button id="todoist-connect" type="button" class="btn-xs">连接方式</button>
+      </div>
     </div>
     <p id="outcome" role="status">可先预览本轮清单。已完成的任务会保留。</p>
     <details id="plan" hidden><summary>逐项核对</summary><div id="rows"></div></details>
@@ -225,7 +229,11 @@
     </div>
 
     <div id="todoist-native-panel" class="native-note" hidden>
-      <p>使用 Windows 本机同步程序时，请先在本机登录 TodoFly 并在仓库根目录运行 <code>.\native\install.ps1 -ProjectId '&lt;项目ID&gt;'</code>，随后在 Edge 允许扩展与本机应用通信。</p>
+      <p>推荐先安装 <a class="inline-link" href="https://github.com/XXXunlan/TodoFly/releases/latest" target="_blank" rel="noreferrer">TodoFly 1.5.0+</a> 并登录 Todoist，再点击下方按钮自动完成插件安装、本机桥接和项目绑定。</p>
+      <div class="toolbar" style="margin-top:8px">
+        <button type="button" id="todoist-native-link" class="primary">一键联动 TodoFly</button>
+      </div>
+      <p class="muted" style="margin-top:8px">离线或手动安装时，也可运行 <code>powershell -ExecutionPolicy Bypass -File .\native\install.ps1 -ProjectId '&lt;项目ID&gt;'</code>。</p>
     </div>
 
     <p id="todoist-dialog-status" role="status" hidden></p>
