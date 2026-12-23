@@ -1,4 +1,4 @@
-param([string]$ProjectId, [switch]$BuildOnly, [switch]$SkipPlugin, [string]$TodoFlySdk)
+param([string]$ProjectId, [switch]$BuildOnly, [switch]$SkipPlugin, [string]$TodoFlySdk, [string]$PrebuiltPluginDir)
 $ErrorActionPreference='Stop'
 $path=(Resolve-Path (Join-Path $PSScriptRoot '..\extension')).ProviderPath
 $path=$path.Substring(0,1).ToUpperInvariant()+$path.Substring(1)
@@ -43,28 +43,50 @@ $exe
 $origin
 
 if(!$SkipPlugin){
+    $pluginOut=if($BuildOnly){Join-Path $dir 'plugin\thu-homework'}else{Join-Path $env:LOCALAPPDATA 'TodoFly\plugins\thu-homework'}
+    $pluginInstaller=Join-Path $PSScriptRoot '..\plugin\install.ps1'
+    $prebuiltCandidate=if($PrebuiltPluginDir){$PrebuiltPluginDir}else{Join-Path $PSScriptRoot '..\plugin\thu-homework'}
+    $hasPrebuilt=(Test-Path -LiteralPath (Join-Path $prebuiltCandidate 'plugin.json')) -and (Test-Path -LiteralPath (Join-Path $prebuiltCandidate 'TodoFly.Plugin.ThuHomework.dll'))
     $pluginProj=Join-Path $PSScriptRoot '..\plugin\TodoFly.Plugin.ThuHomework.csproj'
-    if(Test-Path $pluginProj){
+    function Install-PrebuiltPlugin {
+        if(Test-Path -LiteralPath $pluginInstaller){
+            & $pluginInstaller -SourceDir $prebuiltCandidate -TargetDir $pluginOut -Quiet
+        } else {
+            New-Item -ItemType Directory -Force -Path $pluginOut | Out-Null
+            Copy-Item -LiteralPath (Join-Path $prebuiltCandidate 'plugin.json') -Destination (Join-Path $pluginOut 'plugin.json') -Force
+            Copy-Item -LiteralPath (Join-Path $prebuiltCandidate 'TodoFly.Plugin.ThuHomework.dll') -Destination (Join-Path $pluginOut 'TodoFly.Plugin.ThuHomework.dll') -Force
+        }
+        $pluginOut
+    }
+    if($PrebuiltPluginDir){
+        if(!$hasPrebuilt){throw "Prebuilt plugin not found in: $PrebuiltPluginDir"}
+        Install-PrebuiltPlugin
+    } elseif(Test-Path -LiteralPath $pluginProj){
         $privateSdk=Join-Path $env:LOCALAPPDATA 'TodoFlyBuild\dotnet.exe'
-        $dotnet=if(Test-Path $privateSdk){$privateSdk}elseif(Get-Command dotnet -ErrorAction SilentlyContinue){'dotnet'}else{$null}
+        $dotnet=if(Test-Path -LiteralPath $privateSdk){$privateSdk}elseif(Get-Command dotnet -ErrorAction SilentlyContinue){'dotnet'}else{$null}
         $sdkCandidates=@(
             $TodoFlySdk,
             (Join-Path $PSScriptRoot '..\..\TodoFly\sdk\TodoFly.Plugins\bin\Release\net10.0\TodoFly.Plugins.dll'),
             (Join-Path $env:LOCALAPPDATA 'Programs\TodoFly\sdk\TodoFly.Plugins.dll'),
             (Join-Path $PSScriptRoot '..\..\TodoFly\sdk\TodoFly.Plugins\bin\Debug\net10.0\TodoFly.Plugins.dll')
-        ) | Where-Object { $_ -and (Test-Path $_) }
+        ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
         $sdkPath=$sdkCandidates | Select-Object -First 1
         if($dotnet -and $sdkPath){
-            $pluginOut=if($BuildOnly){Join-Path $dir 'plugin\thu-homework'}else{Join-Path $env:LOCALAPPDATA 'TodoFly\plugins\thu-homework'}
-            New-Item -ItemType Directory -Force $pluginOut | Out-Null
+            New-Item -ItemType Directory -Force -Path $pluginOut | Out-Null
             & $dotnet build $pluginProj -c Release "-p:TodoFlySdk=$sdkPath" -o $pluginOut --nologo -v quiet
             if($LASTEXITCODE -ne 0){throw "TodoFly plugin build failed"}
             # Keep only the clean deployable plugin package files.
-            Get-ChildItem $pluginOut -Filter '*.deps.json' | Remove-Item -Force
-            Get-ChildItem $pluginOut -Filter '*.pdb' | Remove-Item -Force
+            Get-ChildItem -LiteralPath $pluginOut -Filter '*.deps.json' | Remove-Item -Force
+            Get-ChildItem -LiteralPath $pluginOut -Filter '*.pdb' | Remove-Item -Force
             $pluginOut
+        } elseif($hasPrebuilt) {
+            Install-PrebuiltPlugin
         } else {
-            Write-Warning 'Skipping TodoFly plugin build (requires .NET 10 SDK and TodoFly.Plugins.dll).'
+            Write-Warning 'Skipping TodoFly plugin install (requires .NET 10 SDK + TodoFly.Plugins.dll, or -PrebuiltPluginDir / plugin\thu-homework).'
         }
+    } elseif($hasPrebuilt){
+        Install-PrebuiltPlugin
+    } else {
+        Write-Warning 'Skipping TodoFly plugin install (no plugin source or prebuilt plugin\thu-homework found).'
     }
 }

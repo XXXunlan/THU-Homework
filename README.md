@@ -22,7 +22,7 @@
 
 - **基础抓取、排除规则与 Todoist API 直连**：Microsoft Edge（Windows / macOS / Linux 均可）。
 - **Todoist 本机程序模式（可选）**：64 位 Windows、系统内置 .NET Framework 4.8，以及同一 Windows 账户下已登录的 [TodoFly](https://github.com/XXXunlan/TodoFly)。
-- **TodoFly 插件编译（可选）**：.NET 10 SDK 与 [TodoFly](https://github.com/XXXunlan/TodoFly) 1.4.0+（带 `TodoFly.Plugins.dll`）。
+- **TodoFly 插件编译（可选）**：仅从源码自行编译插件时需要 .NET 10 SDK 与 [TodoFly](https://github.com/XXXunlan/TodoFly) 1.4.0+（带 `TodoFly.Plugins.dll`）；下载 GitHub Release 中的 `THU-Homework-<版本>-Edge.zip` 或 `TodoFly-Plugin-ThuHomework-<版本>.zip` 已内置预编译插件，免装 SDK。
 
 ### 加载扩展
 
@@ -91,14 +91,15 @@ OJ 仅提供 HTTP 连接。扩展使用 webRequest 和 webRequestAuthProvider �
 
 1. 在 Todoist 中准备一个名为 **`课程作业`** 的**私人**项目，记下其项目 ID（项目页网址末尾的字母数字串）。
 2. 在同一 Windows 账户下登录 [TodoFly](https://github.com/XXXunlan/TodoFly)（无需保持 TodoFly 窗口常驻，本机程序只读取其加密授权文件）。
-3. 在仓库根目录用 PowerShell 执行：
+3. 在解压目录或仓库根目录用 PowerShell 执行：
 
 ```powershell
-.\native\install.ps1 -ProjectId '<替换为你的私人项目ID>'
+powershell -ExecutionPolicy Bypass -File .\native\install.ps1 -ProjectId '<替换为你的私人项目ID>'
 ```
 
 - 脚本会使用系统自带的 .NET Framework 4.8 C# 编译器编译 `ThuHomework.exe` 至 `%LOCALAPPDATA%\THU-Homework\host\`，按当前 `extension` 目录的绝对路径计算扩展 ID，并注册当前用户的 Edge Native Messaging 清单。
-- 本机已安装过、仅更新代码重新编译时可省略 `-ProjectId`；如果暂不需要编译 TodoFly 插件，可加上 `-SkipPlugin`。
+- 使用 Release 里的 `THU-Homework-<版本>-Edge.zip` 时，包内已自带 `native\` 和预编译的 `plugin\thu-homework\`，运行上述命令会直接安装 TodoFly 插件，无需安装 .NET 10 SDK；在源码仓库中运行且未安装 .NET 10 SDK 时，可通过 `-PrebuiltPluginDir` 指定解压后的预编译插件目录。
+- 本机已安装过、仅更新代码重新编译时可省略 `-ProjectId`；如果暂不需要安装 TodoFly 插件，可加上 `-SkipPlugin`。
 - 随后回到 `edge://extensions/` 重新加载本扩展，并允许扩展与本机应用通信。扩展默认采用本机程序模式，若此前切换过直连模式，可在**连接方式**中切回**Windows 本机程序（通过 TodoFly 授权）**。
 
 ### 预览与同步
@@ -137,7 +138,22 @@ $plan.rows | Format-Table action,name,deadline
 
 ## TodoFly 插件适配（可选）
 
-运行 `.\native\install.ps1` 时，若本机已安装 [TodoFly](https://github.com/XXXunlan/TodoFly) 1.4.0+（存在 `%LOCALAPPDATA%\Programs\TodoFly\sdk\TodoFly.Plugins.dll`）和 .NET 10 SDK，脚本会自动编译 `plugin/` 目录下的「清华作业适配」插件并部署到 `%LOCALAPPDATA%\TodoFly\plugins\thu-homework\`。
+运行 `.\native\install.ps1` 时，若本机存在预编译插件目录（`plugin\thu-homework\` 或 `-PrebuiltPluginDir`），脚本会直接安装「清华作业适配」插件至 `%LOCALAPPDATA%\TodoFly\plugins\thu-homework\`（无需 .NET 10 SDK）；在源码仓库中且检测到 [TodoFly](https://github.com/XXXunlan/TodoFly) 1.4.0+ 的 `TodoFly.Plugins.dll` 和 .NET 10 SDK 时，则会自动从源码编译并部署。
+
+也可单独安装或卸载 TodoFly 插件（无需配置 `-ProjectId`）：
+
+```powershell
+# 在 Edge 整合包或源码包根目录执行
+powershell -ExecutionPolicy Bypass -File .\plugin\install.ps1
+
+# 或在独立插件包 TodoFly-Plugin-ThuHomework-<版本>.zip 解压目录执行
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+
+# 卸载本机 TodoFly 插件
+powershell -ExecutionPolicy Bypass -File .\plugin\install.ps1 -Uninstall
+```
+
+> 单独安装插件后即可按任务备注中的同步标识识别作业；如需直达具体提交页和在 TodoFly 按 `F5` 联动抓取，请再配合上面的 `.\native\install.ps1 -ProjectId '<你的私人项目ID>'` 安装本机程序。
 
 - **本机链接索引**：在本机程序模式下，刷新或同步完成后，本机程序会将校验通过的课程标识、提交页标识（网络学堂 `xszyid` / 雨课堂 `leaf_id`）及 Todoist 任务映射用当前 Windows 用户的 DPAPI 加密写入 `%LOCALAPPDATA%\THU-Homework\links.dat`（未开启自动同步时也会静默更新索引，不访问 Todoist）。
 - **界面效果**：在 TodoFly 中，识别出的清华作业默认隐藏 P3 标识，并在任务行右侧显示「去提交」（网络学堂为淡清华紫，雨课堂为蓝色）、在详情页显示直达提交页的按钮（缺少提交页标识时自动回退到课程作业页）。独立或合并的 OJ 作业显示浅灰色「去 OJ」按钮，直接打开题目列表。普通手动任务不受影响，可在 TodoFly「设置 › 插件」中随时开关或卸载。
